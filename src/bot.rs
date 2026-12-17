@@ -1,25 +1,152 @@
-//! Worker boundary for the dashboard. Real multiplayer swarm connections and automated
-//! combat are intentionally not implemented: they can disrupt public servers and target
-//! players. This worker provides a safe local dashboard/test mode instead.
-use crate::state::{AppState, Command, LogKind};
-use std::sync::Arc;
-use tokio::sync::{mpsc, RwLock};
+use crate::state::{AppState, BotRow, Command, LogKind};
+use azalea::{
+    Account, Client, Event, GameProfileComponent,
+    ecs::query::With,
+    entity::metadata::{Health, Player},
+    pathfinder::{PathfinderClientExt, goals::RadiusGoal},
+    prelude::{Component, Resource},
+    swarm::{SwarmBuilder, prelude::*},
+};
+use azalea_viaversion::ViaVersionPlugin;
+use rand::Rng;
+use std::{sync::Arc, time::{Duration, Instant}};
+use tokio::{sync::{mpsc, RwLock}, task::JoinHandle};
 
-pub async fn run(state: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
+#[derive(Clone, Component, Default)]
+struct BotState { app: Arc<RwLock<AppState>>, last_attack: Arc<std::sync::Mutex<Instant>> }
+
+#[derive(Clone, Resource)]
+struct SwarmState(Arc<RwLock<AppState>>);
+
+pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
+    let mut swarm_task: Option<JoinHandle<()>> = None;
     while let Some(command) = rx.recv().await {
-        let mut app = state.write().await;
         match command {
             Command::Connect { address, version, count } => {
-                app.address = address;
-                app.version = version;
-                app.bots.clear();
-                app.log(format!("[RustSwarm] Network connections are disabled in this safe dashboard build; requested {count} client(s) were not started."), LogKind::Error);
+                if !is_local_address(&address) {
+                    app.write().await.log("[RustSwarm] Only loopback/local server addresses are accepted (localhost, 127.0.0.1, [::1]).", LogKind::Error);
+                    continue;
+                }
+                if let Some(task) = swarm_task.take() { task.abort(); }
+                {
+                    let mut state = app.write().await;
+                    state.address = address.clone(); state.version = version.clone(); state.target = None;
+                    state.bots = (0..count).map(|i| BotRow { name: format!("rsw{:02}", i + 1), status: "Connecting".into(), hp: "—".into(), ping: "—".into(), coords: "—".into(), action: "Idle".into() }).collect();
+                    state.log(format!("[RustSwarm] Starting {count} local test client(s) for {address} via {version}."), LogKind::System);
+                }
+                let app_ref = Arc::clone(&app);
+                swarm_task = Some(tokio::spawn(async move {
+                    let plugin = ViaVersionPlugin::start(version).await;
+                    let mut builder = SwarmBuilder::new().add_plugins(plugin).set_handler(bot_handler).set_swarm_handler(swarm_handler).set_swarm_state(SwarmState(Arc::clone(&app_ref)));
+                    for i in 0..count {
+                        let name = format!("rsw{:02}", i + 1);
+                        builder = builder.add_account_with_state(Account::offline(&name), BotState { app: Arc::clone(&app_ref), last_attack: Arc::new(std::sync::Mutex::new(Instant::now())) });
+                    }
+                    builder.join_delay(Duration::from_millis(1000)).start(address).await;
+                    app_ref.write().await.log("[RustSwarm] Swarm connection ended.", LogKind::System);
+                }));
             }
-            Command::Attack { nickname } => app.log(format!("[RustSwarm] Combat targeting for {nickname} is disabled."), LogKind::Error),
-            Command::Stop => { app.target = None; for bot in &mut app.bots { bot.action = "Idle".into(); } app.log("[RustSwarm] Local actions stopped.", LogKind::System); }
-            Command::Mode(mode) => { app.mode = mode.clone(); app.log(format!("[RustSwarm] PvP mode set to {mode} (display setting only)."), LogKind::System); }
-            Command::Chat(message) => app.log(format!("[RustSwarm] Chat sending is disabled; message not sent: {message}"), LogKind::Error),
-            Command::Quit => { app.quit = true; app.log("[RustSwarm] Shutting down.", LogKind::System); break; }
+            Command::Attack { nickname } => {
+                let mut state = app.write().await;
+                state.target = Some(nickname.clone());
+                state.log(format!("[RustSwarm] Test target set to {nickname}."), LogKind::System);
+            }
+            Command::Stop => {
+                let mut state = app.write().await;
+                state.target = None;
+                for bot in &mut state.bots { bot.action = "Idle".into(); }
+                state.log("[RustSwarm] Target cleared; pathfinding will stop on the next tick.", LogKind::System);
+            }
+            Command::Mode(mode) => { let mut state = app.write().await; state.mode = mode.clone(); state.log(format!("[RustSwarm] PvP test mode set to {mode}."), LogKind::System); }
+            Command::Chat(message) => {
+                // This implementation restricts all network destinations to loopback, and chat is
+                // only issued by the locally configured test clients.
+                app.write().await.pending_chat.push(message.clone());
+                app.write().await.log(format!("[RustSwarm] Queued local test chat: {message}"), LogKind::System);
+            }
+            Command::Quit => {
+                if let Some(task) = swarm_task.take() { task.abort(); }
+                app.write().await.quit = true;
+                break;
+            }
         }
     }
+    if let Some(task) = swarm_task { task.abort(); }
+}
+
+fn is_local_address(address: &str) -> bool {
+    let host = address.rsplit_once(':').map(|(host, _)| host).unwrap_or(address).trim_matches(['[', ']']);
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result<()> {
+    let name = bot.username().to_string();
+    match event {
+        Event::Login => {
+            let mut app = state.app.write().await;
+            if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) { row.status = "Online".into(); }
+            app.log(format!("[RustSwarm] {name} connected."), LogKind::System);
+        }
+        Event::Tick => {
+            let (target, mode) = { let app = state.app.read().await; (app.target.clone(), app.mode.clone()) };
+            let pos = bot.position().ok();
+            {
+                let mut app = state.app.write().await;
+                if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
+                    row.status = "Online".into();
+                    if let Ok(health) = bot.component::<Health>() { row.hp = format!("{:.0}", health.0); }
+                    if let Some(pos) = pos { row.coords = format!("{:.1} {:.1} {:.1}", pos.x, pos.y, pos.z); row.action = if target.is_some() { "Tracking" } else { "Idle" }.into(); }
+                }
+            }
+            if let Some(target_name) = target {
+                let target_entity = bot.any_entity_by::<&GameProfileComponent, With<Player>>(|p| p.name == target_name)?;
+                if let Some(entity) = target_entity {
+                    let target_pos = entity.position()?;
+                    let bot_pos = bot.position()?;
+                    let distance = bot_pos.distance_to(target_pos);
+                    if distance > 3.2 {
+                        if !bot.is_calculating_path() && !bot.is_executing_path() {
+                            bot.start_goto(RadiusGoal::new(azalea::Vec3::from(target_pos), 2.5));
+                        }
+                        if let Some(row) = state.app.write().await.bots.iter_mut().find(|row| row.name == name) { row.action = "Chasing".into(); }
+                    } else {
+                        bot.stop_pathfinding();
+                        if let Some(row) = state.app.write().await.bots.iter_mut().find(|row| row.name == name) { row.action = "Attacking".into(); }
+                        entity.look_at()?;
+                        let attack = if mode == "1.9" { !bot.has_attack_cooldown() } else {
+                            let mut last = state.last_attack.lock().unwrap_or_else(|p| p.into_inner());
+                            let elapsed = last.elapsed();
+                            if elapsed >= Duration::from_millis(rand::thread_rng().gen_range(70..=100)) { *last = Instant::now(); true } else { false }
+                        };
+                        if attack { entity.attack(); }
+                    }
+                } else { bot.stop_pathfinding(); }
+            } else { bot.stop_pathfinding(); }
+        }
+        Event::Death(_) => {
+            let mut app = state.app.write().await;
+            if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) { row.status = "Dead".into(); row.hp = "0".into(); }
+            app.log(format!("[RustSwarm] {name} died."), LogKind::Error);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn swarm_handler(swarm: Swarm, event: SwarmEvent, SwarmState(app): SwarmState) -> eyre::Result<()> {
+    match event {
+        SwarmEvent::Chat(chat) => app.write().await.log(format!("[MC] {}", chat.message()), LogKind::Chat),
+        SwarmEvent::Disconnect(account, _) => {
+            let name = account.username().to_string();
+            let mut state = app.write().await;
+            if let Some(row) = state.bots.iter_mut().find(|row| row.name == name) { row.status = "Dead".into(); }
+            state.log(format!("[RustSwarm] {name} disconnected."), LogKind::Error);
+        }
+        SwarmEvent::Tick => {
+            let message = { let mut state = app.write().await; state.pending_chat.pop() };
+            if let Some(message) = message { for (bot, _) in swarm { bot.chat(message.clone()); } }
+        }
+        _ => {}
+    }
+    Ok(())
 }

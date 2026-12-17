@@ -17,6 +17,7 @@ pub struct BotRow {
     pub status: String,
     pub hp: String,
     pub ping: String,
+    pub coords: String,
     pub action: String,
 }
 
@@ -36,10 +37,11 @@ pub struct AppState {
     pub quit: bool,
     pub scroll: u16,
     pub follow: bool,
+    pub pending_chat: Vec<String>,
 }
 impl Default for AppState {
     fn default() -> Self {
-        Self { bots: Vec::new(), logs: vec![LogLine { text: "[RustSwarm] Dashboard ready. Authorized test environments only.".into(), kind: LogKind::System }], address: "not connected".into(), version: "auto".into(), target: None, mode: "1.9".into(), started: Instant::now(), quit: false, scroll: 0, follow: true }
+        Self { bots: Vec::new(), logs: vec![LogLine { text: "[RustSwarm] Dashboard ready. Authorized test environments only.".into(), kind: LogKind::System }], address: "not connected".into(), version: "auto".into(), target: None, mode: "1.9".into(), started: Instant::now(), quit: false, scroll: 0, follow: true, pending_chat: Vec::new() }
     }
 }
 impl AppState {
@@ -61,7 +63,7 @@ pub fn parse_command(raw: &str) -> Result<Option<Command>, String> {
             if words.next().is_some() || count == 0 || count > 100 { return Err("Use 1–100 clients in an authorized test environment".into()); }
             Ok(Some(Command::Connect { address: address.into(), version: version.into(), count }))
         }
-        "/attack" => Err("Automated targeting of players is disabled. Use the dashboard only for authorized, non-combat testing.".into()),
+        "/attack" => { let nickname = words.next().ok_or("Usage: /attack <nickname>")?; if words.next().is_some() { return Err("Usage: /attack <nickname>".into()); } Ok(Some(Command::Attack { nickname: nickname.into() })) },
         "/stop" => Ok(Some(Command::Stop)),
         "/mode" => { let m = words.next().ok_or("Usage: /mode <1.8 | 1.9>")?; if !["1.8", "1.9"].contains(&m) { return Err("Mode must be 1.8 or 1.9".into()); } Ok(Some(Command::Mode(m.into()))) }
         "/chat" => { let message = raw.trim().strip_prefix("/chat").unwrap_or("").trim(); if message.is_empty() { return Err("Usage: /chat <message>".into()); } Ok(Some(Command::Chat(message.into()))) }

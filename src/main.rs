@@ -14,8 +14,8 @@ async fn main() -> Result<()> {
     let bot_task = tokio::spawn(async move { bot::run(bot_state, commands_rx).await });
     let ui_task = tokio::spawn(async move { ui::run(state, commands_tx).await });
     let ui_result = ui_task.await?;
-    // Ensure the worker exits even if the terminal UI failed.
-    bot_task.abort();
+    // The UI sends Quit before returning; let the worker cancel the swarm cleanly.
     ui_result?;
+    bot_task.await?;
     Ok(())
 }
