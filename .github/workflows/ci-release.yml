@@ -43,10 +43,8 @@ jobs:
           cargo check --target ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/cargo-check.log"
           cargo_status=${PIPESTATUS[0]}
           if [[ "$cargo_status" -ne 0 ]]; then
-            while IFS= read -r line; do
-              line=${line//'%'/'%25'}
-              echo "::error title=Cargo check detail::$line"
-            done < <(tail -n 140 "$RUNNER_TEMP/cargo-check.log" | sed -r 's/\x1B\[[0-9;]*[mK]//g')
+            details=$(tail -n 100 "$RUNNER_TEMP/cargo-check.log" | sed -r 's/\x1B\[[0-9;]*[mK]//g' | sed -e 's/%/%25/g' -e 's/\r/%0D/g' -e ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=Cargo check details::$details"
             exit "$cargo_status"
           fi
 
