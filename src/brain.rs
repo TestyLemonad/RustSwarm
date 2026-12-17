@@ -1,7 +1,7 @@
 use crate::{
     gear::{
-        armor_score, is_lootable, loot_value, same_stack, weapon_score, ActiveTrade, BotInventory,
-        EquipmentGoal, GearContext, GearSlot, SharedGear,
+        armor_score, is_lootable, loot_value, same_stack, weapon_score, ActiveTrade, EquipmentGoal,
+        GearContext, GearSlot, SharedGear,
     },
     state::{BotAction, CombatMode, SwarmMode},
 };
@@ -18,10 +18,7 @@ use azalea::{
         PathfinderClientExt, PathfinderOpts,
     },
     physics::clip::{clip, BlockShapeType, ClipContext, FluidPickType},
-    registry::{
-        builtin::BlockKind,
-        item::{components::EquipmentSlot, ItemStack},
-    },
+    registry::{builtin::BlockKind, item::ItemStack},
     world::ChunkStorage,
     BlockPos, Client, EntityRef, Vec3,
 };
@@ -728,9 +725,7 @@ impl Brain {
         now: Instant,
     ) -> (BotAction, bool) {
         match &mut target {
-            LootTarget::Entity(entity) => {
-                self.execute_entity_loot(bot, entity, combat_mode, gear, now)
-            }
+            LootTarget::Entity(entity) => self.execute_entity_loot(bot, entity, gear, now),
             LootTarget::Container(container) => {
                 self.execute_container_loot(bot, container, combat_mode, now)
             }
@@ -741,7 +736,6 @@ impl Brain {
         &mut self,
         bot: &Client,
         target: &mut EntityLoot,
-        combat_mode: CombatMode,
         gear: &GearContext,
         now: Instant,
     ) -> (BotAction, bool) {

@@ -1,8 +1,8 @@
 use crate::brain::Brain;
 use crate::gear::{BotInventory, GearSlot, SharedGear};
 use crate::state::{
-    validate_host_port, AppState, BotAction, BotRow, BotStatus, ChatMessage, Command, CombatMode,
-    LogKind, SwarmAction, SwarmMode,
+    validate_host_port, AppState, BotAction, BotRow, BotStatus, ChatMessage, Command, LogKind,
+    SwarmAction, SwarmMode,
 };
 use azalea::{
     entity::{inventory::Inventory, metadata::Health},

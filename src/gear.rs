@@ -695,7 +695,7 @@ struct MinCostGraph {
 impl MinCostGraph {
     fn new(size: usize) -> Self {
         Self {
-            edges: vec![Vec::new(); size],
+            edges: (0..size).map(|_| Vec::new()).collect(),
         }
     }
 
