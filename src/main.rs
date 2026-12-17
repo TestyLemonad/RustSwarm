@@ -1,4 +1,5 @@
 mod bot;
+mod brain;
 mod state;
 mod ui;
 
