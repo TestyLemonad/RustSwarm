@@ -30,7 +30,7 @@ struct BotState {
     last_attack: Arc<Mutex<Instant>>,
 }
 
-#[derive(Clone, Resource, Default)]
+#[derive(Clone, Resource)]
 struct SwarmState(Arc<RwLock<AppState>>);
 
 const ALLOWED_TARGETS_FILE: &str = "allowed_targets.txt";
@@ -113,6 +113,11 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
 
                     let mut state = app_ref.write().await;
                     state.swarm_active = false;
+                    state.target = None;
+                    state.players.clear();
+                    state.visible_players_by_bot.clear();
+                    state.pending_chat.clear();
+                    state.pending_actions.clear();
                     for bot in &mut state.bots {
                         if bot.status != BotStatus::Dead {
                             bot.status = BotStatus::Offline;
@@ -274,14 +279,18 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
                 .unwrap_or(20.0);
             let visible_players = bot
                 .nearby_players()
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|player| {
-                    player
-                        .get_component::<GameProfileComponent>()
-                        .map(|profile| profile.name.clone())
+                .ok()
+                .map(|players| {
+                    players
+                        .iter()
+                        .filter_map(|player| {
+                            player
+                                .get_component::<GameProfileComponent>()
+                                .map(|profile| profile.name.clone())
+                        })
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>();
+                .unwrap_or_default();
 
             {
                 let mut app = state.app.write().await;

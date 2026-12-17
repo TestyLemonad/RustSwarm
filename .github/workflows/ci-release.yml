@@ -37,7 +37,18 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Check
-        run: cargo check --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          set +e
+          cargo check --target ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/cargo-check.log"
+          cargo_status=${PIPESTATUS[0]}
+          if [[ "$cargo_status" -ne 0 ]]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              echo "::error title=Cargo check detail::$line"
+            done < <(tail -n 40 "$RUNNER_TEMP/cargo-check.log")
+            exit "$cargo_status"
+          fi
 
   release:
     if: github.event_name == 'push'

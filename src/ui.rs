@@ -548,12 +548,12 @@ impl RustSwarmApp {
             let enter_pressed = response.lost_focus()
                 && ui.input(|input| input.key_pressed(egui::Key::Enter));
 
+            let selected_sender = self
+                .chat_bot
+                .clone()
+                .unwrap_or_else(|| "Все боты".to_owned());
             egui::ComboBox::from_id_salt("chat-sender")
-                .selected_text(
-                    self.chat_bot
-                        .as_deref()
-                        .unwrap_or("Все боты"),
-                )
+                .selected_text(selected_sender)
                 .width(118.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.chat_bot, None, "Все боты");
