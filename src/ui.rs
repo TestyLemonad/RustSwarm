@@ -378,7 +378,7 @@ impl RustSwarmApp {
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             for nickname in players {
-                                let selected = self.snapshot.target.as_deref() == Some(&nickname);
+                                let selected = self.snapshot.target.as_deref() == Some(nickname.as_str());
                                 if ui
                                     .selectable_label(
                                         selected,
