@@ -91,10 +91,7 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                         .add_plugins(plugin)
                         .set_handler(bot_handler)
                         .set_swarm_handler(swarm_handler)
-                        .set_swarm_state(SwarmState(
-                            Arc::clone(&app_ref),
-                            Arc::clone(&gear),
-                        ));
+                        .set_swarm_state(SwarmState(Arc::clone(&app_ref), Arc::clone(&gear)));
                     for index in 0..count {
                         let name = format!("rsw{:02}", index + 1);
                         builder = builder.add_account_with_state(
@@ -147,7 +144,11 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
             }
             Command::Attack { nickname } => {
                 let mut state = app.write().await;
-                if state.bots.iter().any(|bot| bot.name.eq_ignore_ascii_case(&nickname)) {
+                if state
+                    .bots
+                    .iter()
+                    .any(|bot| bot.name.eq_ignore_ascii_case(&nickname))
+                {
                     state.log("Нельзя выбрать бота роя в качестве цели.", LogKind::Error);
                     continue;
                 }
@@ -194,13 +195,13 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                 if state.pending_chat.len() >= 256 {
                     state.pending_chat.pop_front();
                 }
-                let sender = message
-                    .bot
-                    .as_deref()
-                    .unwrap_or("все боты");
+                let sender = message.bot.as_deref().unwrap_or("все боты");
                 state.pending_chat.push_back(message.clone());
                 state.log(
-                    format!("Сообщение поставлено в очередь ({sender}): {}", message.text),
+                    format!(
+                        "Сообщение поставлено в очередь ({sender}): {}",
+                        message.text
+                    ),
                     LogKind::System,
                 );
             }
@@ -260,12 +261,7 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
         Event::Tick => {
             let (target, swarm_mode, mode, cps) = {
                 let app = state.app.read().await;
-                (
-                    app.target.clone(),
-                    app.swarm_mode,
-                    app.mode,
-                    app.cps,
-                )
+                (app.target.clone(), app.swarm_mode, app.mode, app.cps)
             };
             let position = bot
                 .position()
@@ -289,12 +285,13 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
                 })
                 .collect();
             let inventory = bot.component::<Inventory>().ok().map(|inventory| {
-                BotInventory::new(
-                    name.clone(),
-                    inventory.inventory_menu.slots().to_vec(),
-                    inventory.selected_hotbar_slot,
-                    inventory_position,
-                )
+                let (slots, selected) = {
+                    (
+                        inventory.inventory_menu.slots().to_vec(),
+                        inventory.selected_hotbar_slot,
+                    )
+                };
+                BotInventory::new(name.clone(), slots, selected, inventory_position)
             });
             let gear = {
                 let mut shared = state
@@ -359,7 +356,11 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
             }
         }
         Event::Death(_) => {
-            state.brain.lock().unwrap_or_else(|p| p.into_inner()).stop(&bot);
+            state
+                .brain
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .stop(&bot);
             state
                 .gear
                 .lock()
@@ -446,7 +447,11 @@ async fn swarm_handler(
                             SwarmAction::Crouch(crouching) => bot.set_crouching(*crouching),
                         }
                     }
-                    for ChatMessage { text, bot: recipient } in &messages {
+                    for ChatMessage {
+                        text,
+                        bot: recipient,
+                    } in &messages
+                    {
                         if recipient
                             .as_deref()
                             .map_or(true, |recipient| recipient == bot_name.as_str())

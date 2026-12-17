@@ -854,10 +854,12 @@ impl Brain {
         combat_mode: CombatMode,
         now: Instant,
     ) -> (BotAction, bool) {
-        let Ok(inventory) = bot.component::<Inventory>() else {
-            return (BotAction::Searching, false);
+        let container_id = {
+            let Ok(inventory) = bot.component::<Inventory>() else {
+                return (BotAction::Searching, false);
+            };
+            inventory.id
         };
-        let container_id = inventory.id;
         if container_id == 0 {
             let Ok(position) = bot.position() else {
                 return (BotAction::Searching, false);
@@ -1010,12 +1012,15 @@ struct LootCandidate {
 }
 
 fn player_slots(bot: &Client) -> Option<(Vec<ItemStack>, u8, i32)> {
-    let inventory = bot.component::<Inventory>().ok()?;
-    Some((
-        inventory.inventory_menu.slots().to_vec(),
-        inventory.selected_hotbar_slot,
-        inventory.id,
-    ))
+    let (slots, selected, container_id) = {
+        let inventory = bot.component::<Inventory>().ok()?;
+        (
+            inventory.inventory_menu.slots().to_vec(),
+            inventory.selected_hotbar_slot,
+            inventory.id,
+        )
+    };
+    Some((slots, selected, container_id))
 }
 
 fn has_inventory_space(bot: &Client) -> bool {

@@ -861,9 +861,12 @@ mod tests {
     }
 
     #[test]
-    fn planner_moves_the_best_weapon_to_its_best_owner() {
+    fn planner_transfers_an_extra_best_weapon_to_another_bot() {
         let bots = vec![
-            inventory("rsw01", &[(9, ItemKind::DiamondSword)]),
+            inventory(
+                "rsw01",
+                &[(9, ItemKind::DiamondSword), (10, ItemKind::DiamondSword)],
+            ),
             inventory("rsw02", &[(36, ItemKind::WoodenSword)]),
         ];
         let plan = plan_squad(&bots, CombatMode::Cooldown);
