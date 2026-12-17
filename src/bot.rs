@@ -12,9 +12,6 @@ use azalea::{
 };
 use azalea_viaversion::ViaVersionPlugin;
 use std::{
-    fs,
-    net::IpAddr,
-    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -41,19 +38,6 @@ impl Default for BotState {
 #[derive(Clone, Resource, Default)]
 struct SwarmState(Arc<RwLock<AppState>>);
 
-const ALLOWED_TARGETS_FILE: &str = "allowed_targets.txt";
-
-/// Create the operator-managed destination allowlist on first launch.
-pub fn ensure_allowed_targets_file() -> eyre::Result<()> {
-    if !Path::new(ALLOWED_TARGETS_FILE).exists() {
-        fs::write(
-            ALLOWED_TARGETS_FILE,
-            "# Trusted Minecraft test servers: host:port, one per line.\nlocalhost:25565\n",
-        )?;
-    }
-    Ok(())
-}
-
 pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
     let mut swarm_task: Option<JoinHandle<()>> = None;
     while let Some(command) = rx.recv().await {
@@ -64,11 +48,10 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                 count,
                 join_delay_ms,
             } => {
-                if !is_allowed_target(&address) {
-                    app.write().await.log(
-                        "Назначение отклонено. Разрешены localhost, приватная LAN IPv4-адресация или точная запись в allowed_targets.txt.",
-                        LogKind::Error,
-                    );
+                if let Err(error) = validate_host_port(&address) {
+                    app.write()
+                        .await
+                        .log(format!("Неверный адрес сервера: {error}"), LogKind::Error);
                     continue;
                 }
                 if let Some(task) = swarm_task.take() {
@@ -238,35 +221,6 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
     if let Some(task) = swarm_task {
         task.abort();
     }
-}
-
-fn is_allowed_target(address: &str) -> bool {
-    let Ok((host, port)) = validate_host_port(address) else {
-        return false;
-    };
-    if host == "localhost" {
-        return true;
-    }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if ip.is_loopback() {
-            return true;
-        }
-        if let IpAddr::V4(ip) = ip {
-            let [a, b, _, _] = ip.octets();
-            if a == 10 || (a == 192 && b == 168) || (a == 172 && (16..=31).contains(&b)) {
-                return true;
-            }
-        }
-    }
-    let Ok(contents) = fs::read_to_string(ALLOWED_TARGETS_FILE) else {
-        return false;
-    };
-    contents
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| validate_host_port(line).ok())
-        .any(|(allowed_host, allowed_port)| allowed_host == host && allowed_port == port)
 }
 
 async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result<()> {

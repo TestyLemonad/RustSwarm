@@ -3,7 +3,7 @@ use crate::state::{
     CombatMode, LogKind, LogLine,
 };
 use eframe::egui::{self, Color32, RichText};
-use std::{process::Command as ProcessCommand, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::{mpsc, RwLock};
 
 const PRESET_VERSIONS: [&str; 9] = [
@@ -474,21 +474,6 @@ impl RustSwarmApp {
                 {
                     self.dispatch(Command::ToggleSneak);
                 }
-                ui.add_space(5.0);
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 34.0],
-                        egui::Button::new("Открыть allowed_targets.txt")
-                            .fill(SURFACE)
-                            .corner_radius(CORNER),
-                    )
-                    .clicked()
-                {
-                    match open_allowed_targets() {
-                        Ok(()) => self.notice = None,
-                        Err(error) => self.report(error, true),
-                    }
-                }
             });
     }
 
@@ -754,34 +739,4 @@ fn split_chat_nickname(text: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((nickname, message.trim()))
-}
-
-fn open_allowed_targets() -> Result<(), String> {
-    let path = std::env::current_dir()
-        .map_err(|error| format!("Не удалось определить рабочую папку: {error}"))?
-        .join("allowed_targets.txt");
-
-    #[cfg(target_os = "windows")]
-    let mut process = {
-        let mut process = ProcessCommand::new("notepad.exe");
-        process.arg(&path);
-        process
-    };
-    #[cfg(target_os = "macos")]
-    let mut process = {
-        let mut process = ProcessCommand::new("open");
-        process.arg(&path);
-        process
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut process = {
-        let mut process = ProcessCommand::new("xdg-open");
-        process.arg(&path);
-        process
-    };
-
-    process
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("Не удалось открыть {}: {error}", path.display()))
 }
