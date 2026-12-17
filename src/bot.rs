@@ -30,7 +30,7 @@ struct BotState {
     last_attack: Arc<Mutex<Instant>>,
 }
 
-#[derive(Clone, Resource)]
+#[derive(Clone, Resource, Default)]
 struct SwarmState(Arc<RwLock<AppState>>);
 
 const ALLOWED_TARGETS_FILE: &str = "allowed_targets.txt";

@@ -292,7 +292,7 @@ impl RustSwarmApp {
         if self.snapshot.bots.is_empty() {
             egui::Frame::new()
                 .fill(CARD)
-                .stroke(egui::Stroke::new(1.0, BORDER))
+                .stroke(egui::Stroke::new(1.0_f32, BORDER))
                 .corner_radius(CORNER)
                 .inner_margin(12.0)
                 .show(ui, |ui| {
@@ -600,7 +600,7 @@ impl eframe::App for RustSwarmApp {
             .frame(
                 egui::Frame::new()
                     .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER))
                     .inner_margin(egui::Margin::symmetric(14, 9)),
             )
             .show(context, |ui| self.draw_top(ui));
@@ -648,21 +648,21 @@ fn apply_theme(context: &egui::Context) {
     visuals.faint_bg_color = CARD;
     visuals.extreme_bg_color = Color32::from_rgb(8, 13, 25);
     visuals.selection.bg_fill = INDIGO;
-    visuals.selection.stroke = egui::Stroke::new(1.0, INDIGO_LIGHT);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, INDIGO_LIGHT);
     visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER);
     visuals.widgets.noninteractive.corner_radius = CORNER;
     visuals.widgets.inactive.bg_fill = SURFACE;
     visuals.widgets.inactive.weak_bg_fill = CARD;
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT);
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, BORDER);
     visuals.widgets.inactive.corner_radius = CORNER;
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(47, 61, 88);
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, Color32::WHITE);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.hovered.corner_radius = CORNER;
     visuals.widgets.active.bg_fill = INDIGO;
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, Color32::WHITE);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.active.corner_radius = CORNER;
     visuals.widgets.open.bg_fill = SURFACE;
     visuals.widgets.open.corner_radius = CORNER;
@@ -695,7 +695,7 @@ fn bot_card(ui: &mut egui::Ui, bot: &BotRow) {
 
     egui::Frame::new()
         .fill(CARD)
-        .stroke(egui::Stroke::new(1.0, BORDER))
+        .stroke(egui::Stroke::new(1.0_f32, BORDER))
         .corner_radius(CORNER)
         .inner_margin(10.0)
         .show(ui, |ui| {
