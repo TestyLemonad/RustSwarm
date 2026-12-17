@@ -1,0 +1,21 @@
+[package]
+name = "rustswarm"
+version = "0.1.0"
+edition = "2021"
+description = "A terminal dashboard for authorized Minecraft bot testing"
+
+[dependencies]
+azalea = { git = "https://github.com/azalea-rs/azalea" }
+azalea-viaversion = { git = "https://github.com/azalea-rs/azalea-viaversion" }
+tokio = { version = "1", features = ["full"] }
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+tui-input = "0.11"
+eyre = "0.6"
+rand = "0.8"
+futures-util = "0.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
