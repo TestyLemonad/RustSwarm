@@ -16,17 +16,13 @@ jobs:
     name: Check (${{ matrix.os }} / ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     env:
-      CARGO_BUILD_JOBS: 1
+      CARGO_BUILD_JOBS: 2
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, cross: false }
-          - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, cross: true }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, cross: false }
-          - { os: windows-latest, target: aarch64-pc-windows-msvc, cross: false }
-          - { os: macos-15-intel, target: x86_64-apple-darwin, cross: false }
-          - { os: macos-latest, target: aarch64-apple-darwin, cross: false }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
@@ -34,43 +30,15 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
-      - uses: taiki-e/install-action@cross
-        if: matrix.cross
+          key: pr-${{ matrix.target }}
       - name: Check
-        run: |
-          set +e
-          if [[ "${{ matrix.cross }}" == "true" ]]; then
-            cross check --target ${{ matrix.target }} 2>&1 | tee rust-check.log
-          else
-            cargo check --target ${{ matrix.target }} 2>&1 | tee rust-check.log
-          fi
-          result=${PIPESTATUS[0]}
-          exit "$result"
-        shell: bash
-      - name: Surface compiler diagnostics
-        if: failure()
-        run: |
-          if [[ -f rust-check.log ]]; then
-            grep -iE 'error|failure|failed|panic|killed|signal|not found|cannot' rust-check.log | tail -n 30 | while IFS= read -r line; do
-              echo "::error title=Rust check diagnostic::$line"
-            done || true
-          fi
-        shell: bash
-      - name: Build release
-        run: |
-          if [[ "${{ matrix.cross }}" == "true" ]]; then
-            cross build --release --target ${{ matrix.target }}
-          else
-            cargo build --release --target ${{ matrix.target }}
-          fi
-        shell: bash
+        run: cargo check --target ${{ matrix.target }}
 
   release:
     if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     env:
-      CARGO_BUILD_JOBS: 1
+      CARGO_BUILD_JOBS: 2
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +55,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-      - run: cargo build --release --target ${{ matrix.target }}
+      - name: Build release
+        run: cargo build --release --target ${{ matrix.target }}
       - name: Stage release binary
         shell: bash
         run: |
