@@ -37,10 +37,22 @@ jobs:
         if: matrix.cross
       - name: Check
         run: |
+          set +e
           if [[ "${{ matrix.cross }}" == "true" ]]; then
-            cross check --target ${{ matrix.target }}
+            cross check --target ${{ matrix.target }} 2>&1 | tee rust-check.log
           else
-            cargo check --target ${{ matrix.target }}
+            cargo check --target ${{ matrix.target }} 2>&1 | tee rust-check.log
+          fi
+          result=${PIPESTATUS[0]}
+          exit "$result"
+        shell: bash
+      - name: Surface compiler diagnostics
+        if: failure()
+        run: |
+          if [[ -f rust-check.log ]]; then
+            grep -E '(^error(\[[^]]+\])?:|: error(\[[^]]+\])?:)' rust-check.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
           fi
         shell: bash
       - name: Build release
