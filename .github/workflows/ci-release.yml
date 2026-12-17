@@ -52,9 +52,9 @@ jobs:
         if: failure()
         run: |
           if [[ -f rust-check.log ]]; then
-            tail -n 50 rust-check.log | while IFS= read -r line; do
-              echo "::error title=Rust check output::$line"
-            done
+            grep -iE 'error|failure|failed|panic|killed|signal|not found|cannot' rust-check.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error title=Rust check diagnostic::$line"
+            done || true
           fi
         shell: bash
       - name: Build release
