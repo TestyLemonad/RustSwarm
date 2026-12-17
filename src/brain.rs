@@ -18,6 +18,7 @@ use azalea::{
         PathfinderClientExt, PathfinderOpts,
     },
     physics::clip::{clip, BlockShapeType, ClipContext, FluidPickType},
+    player::GameProfileComponent,
     registry::{builtin::BlockKind, item::ItemStack},
     world::ChunkStorage,
     BlockPos, Client, EntityRef, Vec3,
@@ -30,6 +31,9 @@ use std::{
 
 const REACH: f64 = 3.0;
 const PICKUP_DISTANCE: f64 = 1.0;
+const TRADE_THREAT_RADIUS: f64 = 3.0;
+const TRADE_DROP_SEARCH_RADIUS: f64 = 6.0;
+const TRADE_ATTACK_INTERVAL: Duration = Duration::from_millis(350);
 const REPLAN_INTERVAL: Duration = Duration::from_millis(450);
 const STUCK_TIMEOUT: Duration = Duration::from_millis(1500);
 const EQUIP_INTERVAL: Duration = Duration::from_millis(350);
@@ -45,6 +49,7 @@ pub struct Brain {
     route: Option<Route>,
     loot_route: Option<Route>,
     next_attack: Option<Instant>,
+    next_anti_steal_attack: Option<Instant>,
     next_equip: Option<Instant>,
     next_loot_scan: Option<Instant>,
     loot_target: Option<LootTarget>,
@@ -326,8 +331,16 @@ impl Brain {
         let name = bot.username().to_string();
         if let Some(active) = gear.active_trade.clone() {
             self.stop_loot(bot);
-            if active.transfer.donor == name {
+            let is_donor = active.transfer.donor == name;
+            if is_donor {
+                // Start the drop first so defenders can react to a thief
+                // standing at the drop location immediately.
                 self.drop_trade_item(bot, &active, shared);
+            }
+            if self.defend_trade(bot, &active, shared) {
+                return BotAction::Interacting;
+            }
+            if is_donor {
                 return BotAction::Trading;
             }
             if active.transfer.receiver == name {
@@ -404,6 +417,82 @@ impl Brain {
                 &active.transfer.receiver,
                 active.transfer.source_slot,
             );
+    }
+
+    /// Attack a human who is close enough to the dropped trade item to steal
+    /// it. The server does not expose another player's intent, so proximity to
+    /// the drop is the threat signal. Swarm bots are excluded by profile name.
+    fn defend_trade(
+        &mut self,
+        bot: &Client,
+        active: &ActiveTrade,
+        shared: &Arc<Mutex<SharedGear>>,
+    ) -> bool {
+        let Some(drop_position) = trade_drop_position(bot, active) else {
+            return false;
+        };
+        let Ok(bot_position) = bot.position() else {
+            return false;
+        };
+        let bot_name = bot.username().to_string();
+        let swarm_bots = {
+            let shared = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut names = shared.known_bot_names();
+            names.insert(bot_name.clone());
+            names.insert(active.transfer.donor.clone());
+            names.insert(active.transfer.receiver.clone());
+            names
+        };
+
+        let now = Instant::now();
+        let mut threat: Option<(Entity, Vec3, f64)> = None;
+        if let Ok(players) = bot.nearby_players() {
+            for player in players.iter() {
+                if player.id() == bot.entity || player.health().is_ok_and(|health| health <= 0.0) {
+                    continue;
+                }
+                let player_name = player
+                    .get_component::<GameProfileComponent>()
+                    .map(|profile| profile.name.clone());
+                let Some(player_name) = player_name else {
+                    continue;
+                };
+                let Ok(player_position) = player.position() else {
+                    continue;
+                };
+                if !is_trade_threat(
+                    &player_name,
+                    player_position,
+                    bot_position,
+                    drop_position,
+                    &swarm_bots,
+                ) {
+                    continue;
+                }
+                let distance = player_position.distance_to(bot_position);
+                if threat
+                    .as_ref()
+                    .map_or(true, |(_, _, best_distance)| distance < *best_distance)
+                {
+                    threat = Some((player.id(), player_position, distance));
+                }
+            }
+        }
+
+        let Some((target, position, _)) = threat else {
+            return false;
+        };
+        bot.look_at(position);
+        if self
+            .next_anti_steal_attack
+            .is_none_or(|deadline| now >= deadline)
+        {
+            bot.attack(target);
+            self.next_anti_steal_attack = Some(now + TRADE_ATTACK_INTERVAL);
+        }
+        true
     }
 
     fn collect_trade_item(
@@ -1032,6 +1121,55 @@ struct LootCandidate {
     target: LootTarget,
 }
 
+/// Find the dropped stack belonging to the active transfer. If the item entity
+/// has not arrived yet, use the donor's drop location once the drop was sent.
+fn trade_drop_position(bot: &Client, active: &ActiveTrade) -> Option<Vec3> {
+    let mut drops = Vec::new();
+    if let Ok(entities) = bot.nearest_entities::<()>() {
+        for entity in entities {
+            let stack = entity
+                .get_component::<ItemItem>()
+                .map(|item| item.0.clone());
+            let Some(stack) = stack else {
+                continue;
+            };
+            if !same_stack(&stack, &active.transfer.stack) {
+                continue;
+            }
+            let Ok(position) = entity.position() else {
+                continue;
+            };
+            if position.distance_to(active.donor_position) <= TRADE_DROP_SEARCH_RADIUS {
+                drops.push(position);
+            }
+        }
+    }
+    drops.sort_by(|left, right| {
+        left.distance_to(active.donor_position)
+            .total_cmp(&right.distance_to(active.donor_position))
+    });
+    if let Some(position) = drops.first().copied() {
+        return Some(position);
+    }
+    if active.drop_sent || active.dropped {
+        Some(active.donor_position)
+    } else {
+        None
+    }
+}
+
+fn is_trade_threat(
+    player_name: &str,
+    player_position: Vec3,
+    bot_position: Vec3,
+    drop_position: Vec3,
+    swarm_bots: &HashSet<String>,
+) -> bool {
+    !swarm_bots.contains(player_name)
+        && player_position.distance_to(drop_position) <= TRADE_THREAT_RADIUS
+        && player_position.distance_to(bot_position) <= REACH
+}
+
 fn player_slots(bot: &Client) -> Option<(Vec<ItemStack>, u8, i32)> {
     let (slots, selected, container_id) = {
         let inventory = bot.component::<Inventory>().ok()?;
@@ -1258,5 +1396,42 @@ mod tests {
         assert!(states.contains(&BlockKind::Barrel.into()));
         assert!(states.contains(&BlockKind::ShulkerBox.into()));
         assert!(states.contains(&BlockKind::Hopper.into()));
+    }
+
+    #[test]
+    fn trade_defense_excludes_swarm_bots_and_requires_a_nearby_thief() {
+        let swarm_bots = HashSet::from(["rsw01".to_string(), "rsw02".to_string()]);
+        let bot_position = Vec3::ZERO;
+        let drop_position = Vec3::ZERO;
+        let thief_position = Vec3::new(2.0, 0.0, 0.0);
+
+        assert!(is_trade_threat(
+            "thief",
+            thief_position,
+            bot_position,
+            drop_position,
+            &swarm_bots,
+        ));
+        assert!(!is_trade_threat(
+            "rsw02",
+            thief_position,
+            bot_position,
+            drop_position,
+            &swarm_bots,
+        ));
+        assert!(!is_trade_threat(
+            "thief",
+            Vec3::new(4.0, 0.0, 0.0),
+            bot_position,
+            Vec3::new(4.0, 0.0, 0.0),
+            &swarm_bots,
+        ));
+        assert!(!is_trade_threat(
+            "thief",
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+            drop_position,
+            &swarm_bots,
+        ));
     }
 }

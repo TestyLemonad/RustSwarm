@@ -15,7 +15,7 @@ use azalea::{
 };
 use std::{
     cmp::Ordering,
-    collections::{BinaryHeap, HashMap},
+    collections::{BinaryHeap, HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -291,6 +291,7 @@ pub struct SharedGear {
     pub trade_pending: bool,
     pub armor_stands: HashMap<String, HashMap<GearSlot, ItemStack>>,
     claims: HashMap<String, Claim>,
+    known_bots: HashSet<String>,
     next_plan: Option<Instant>,
     next_trade: Option<Instant>,
 }
@@ -298,6 +299,19 @@ pub struct SharedGear {
 impl SharedGear {
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Remember configured profiles even before their first inventory tick.
+    pub fn register_bot(&mut self, name: &str) {
+        self.known_bots.insert(name.to_owned());
+    }
+
+    pub fn known_bot_names(&self) -> HashSet<String> {
+        self.known_bots
+            .iter()
+            .cloned()
+            .chain(self.inventories.keys().cloned())
+            .collect()
     }
 
     pub fn update_inventory(&mut self, inventory: BotInventory) {
@@ -899,6 +913,13 @@ mod tests {
             transfer.stack.kind() == ItemKind::DiamondSword
                 || transfer.stack.kind() == ItemKind::DiamondHelmet
         }));
+    }
+
+    #[test]
+    fn registered_bots_are_known_before_their_first_inventory() {
+        let mut shared = SharedGear::default();
+        shared.register_bot("rsw03");
+        assert!(shared.known_bot_names().contains("rsw03"));
     }
 
     #[test]

@@ -94,6 +94,9 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                         .set_swarm_state(SwarmState(Arc::clone(&app_ref), Arc::clone(&gear)));
                     for index in 0..count {
                         let name = format!("rsw{:02}", index + 1);
+                        gear.lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .register_bot(&name);
                         builder = builder.add_account_with_state(
                             Account::offline(&name),
                             BotState {
@@ -247,11 +250,14 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
     let name = bot.username().to_string();
     match event {
         Event::Login => {
-            state
-                .gear
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .remove_bot(&name);
+            {
+                let mut gear = state
+                    .gear
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                gear.register_bot(&name);
+                gear.remove_bot(&name);
+            }
             let mut app = state.app.write().await;
             if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
                 row.status = BotStatus::Online;
