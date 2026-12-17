@@ -14,6 +14,8 @@ tui-input = "0.11"
 eyre = "0.6"
 rand = "0.8"
 futures-util = "0.3"
+# Azalea re-exports Bevy ECS types, while its derive macros need the crate name in scope.
+bevy_ecs = { version = "0.20.1", default-features = false }
 
 [profile.release]
 lto = true
