@@ -29,6 +29,8 @@ Only use this tool against servers you own or are explicitly authorized to test.
 - Monitor each client's connection status, health, and coordinates in the swarm panel.
 - Select a visible player to set the PvP/follow target. **Stop** clears the target without disconnecting the swarm.
 - Choose cooldown-based 1.9+ combat or configure 6–16 CPS for the 1.8 click test mode.
+- Bots refresh stale routes to moving targets, retry when stuck, and look for a position within melee reach with a clear line of sight without breaking blocks.
+- Drop gear close enough for normal Minecraft pickup. Bots equip upgrades from their player inventory automatically, even with no target: armor is ranked by protection stats and melee gear by damage (1.8) or estimated cooldown-adjusted damage (1.9+). Replaced gear stays in the inventory.
 - Use the quick actions to jump or toggle crouching for all bots, or open `allowed_targets.txt` in the system editor.
 - Filter the event stream, then send chat from a selected bot or from all connected bots.
 

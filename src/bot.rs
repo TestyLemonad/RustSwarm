@@ -1,11 +1,10 @@
+use crate::brain::Brain;
 use crate::state::{
     validate_host_port, AppState, BotAction, BotRow, BotStatus, ChatMessage, Command, CombatMode,
     LogKind, SwarmAction,
 };
 use azalea::{
-    ecs::query::With,
-    entity::metadata::{Health, Player},
-    pathfinder::{goals::RadiusGoal, PathfinderClientExt},
+    entity::metadata::Health,
     player::GameProfileComponent,
     prelude::{Account, Component, Resource},
     swarm::{prelude::*, SwarmBuilder},
@@ -17,7 +16,7 @@ use std::{
     net::IpAddr,
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     sync::{mpsc, RwLock},
@@ -27,14 +26,14 @@ use tokio::{
 #[derive(Clone, Component)]
 struct BotState {
     app: Arc<RwLock<AppState>>,
-    last_attack: Arc<Mutex<Instant>>,
+    brain: Arc<Mutex<Brain>>,
 }
 
 impl Default for BotState {
     fn default() -> Self {
         Self {
             app: Arc::new(RwLock::new(AppState::default())),
-            last_attack: Arc::new(Mutex::new(Instant::now())),
+            brain: Arc::new(Mutex::new(Brain::default())),
         }
     }
 }
@@ -111,7 +110,7 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                             Account::offline(&name),
                             BotState {
                                 app: Arc::clone(&app_ref),
-                                last_attack: Arc::new(Mutex::new(Instant::now())),
+                                brain: Arc::new(Mutex::new(Brain::default())),
                             },
                         );
                     }
@@ -156,6 +155,10 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
             }
             Command::Attack { nickname } => {
                 let mut state = app.write().await;
+                if state.bots.iter().any(|bot| bot.name.eq_ignore_ascii_case(&nickname)) {
+                    state.log("Нельзя выбрать бота роя в качестве цели.", LogKind::Error);
+                    continue;
+                }
                 state.target = Some(nickname.clone());
                 state.log(format!("Цель установлена: {nickname}."), LogKind::System);
             }
@@ -286,100 +289,35 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
                 .component::<Health>()
                 .map(|health| health.0)
                 .unwrap_or(20.0);
-            let visible_players = bot
-                .nearby_players()
-                .ok()
-                .map(|players| {
-                    players
-                        .iter()
-                        .filter_map(|player| {
-                            player
-                                .get_component::<GameProfileComponent>()
-                                .map(|profile| profile.name.clone())
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-
-            {
-                let mut app = state.app.write().await;
-                if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
-                    row.status = BotStatus::Online;
-                    row.hp = health;
-                    row.coords = position;
-                    row.action = if target.is_some() {
-                        BotAction::Moving
-                    } else {
-                        BotAction::Waiting
-                    };
+            let players = bot.nearby_players().unwrap_or_default();
+            let mut target_entity = None;
+            let visible_players = players.iter().filter_map(|player| {
+                let profile = player.get_component::<GameProfileComponent>()?;
+                if target.as_deref() == Some(profile.name.as_str()) && profile.name != name {
+                    target_entity = Some(player);
                 }
-                app.update_visible_players(name.clone(), visible_players);
-                app.request_repaint();
-            }
-
-            if let Some(target_name) = target {
-                let target_entity = bot.any_entity_by::<&GameProfileComponent, With<Player>>(
-                    |profile: &GameProfileComponent| profile.name == target_name,
-                )?;
-                if let Some(entity) = target_entity {
-                    let target_position = entity.position()?;
-                    let bot_position = bot.position()?;
-                    let distance = bot_position.distance_to(target_position);
-                    if distance > 3.2 {
-                        if !bot.is_calculating_path() && !bot.is_executing_path() {
-                            bot.start_goto(RadiusGoal::new(
-                                azalea::Vec3::from(target_position),
-                                2.5,
-                            ));
-                        }
-                        let mut app = state.app.write().await;
-                        if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
-                            row.action = BotAction::Moving;
-                        }
-                        app.request_repaint();
-                    } else {
-                        bot.stop_pathfinding();
-                        {
-                            let mut app = state.app.write().await;
-                            if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
-                                row.action = BotAction::Interacting;
-                            }
-                            app.request_repaint();
-                        }
-                        entity.look_at()?;
-                        let attack = match mode {
-                            CombatMode::Cooldown => !bot.has_attack_cooldown(),
-                            CombatMode::ClickSpam => {
-                                let mut last = state
-                                    .last_attack
-                                    .lock()
-                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                                let interval = Duration::from_secs_f64(1.0 / f64::from(cps.clamp(6, 16)));
-                                if last.elapsed() >= interval {
-                                    *last = Instant::now();
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                        };
-                        if attack {
-                            entity.attack();
-                        }
-                    }
+                Some(profile.name.clone())
+            }).collect();
+            let action = {
+                let mut brain = state.brain.lock().unwrap_or_else(|p| p.into_inner());
+                if health > 0.0 {
+                    brain.tick(&bot, target_entity, mode, cps)
                 } else {
-                    bot.stop_pathfinding();
-                    let mut app = state.app.write().await;
-                    if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
-                        row.action = BotAction::Waiting;
-                    }
-                    app.request_repaint();
+                    brain.stop(&bot);
+                    BotAction::Waiting
                 }
-            } else {
-                bot.stop_pathfinding();
+            };
+            let mut app = state.app.write().await;
+            if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
+                row.status = if health > 0.0 { BotStatus::Online } else { BotStatus::Dead };
+                row.hp = health;
+                row.coords = position;
+                row.action = action;
             }
+            app.update_visible_players(name.clone(), visible_players);
         }
         Event::Death(_) => {
+            state.brain.lock().unwrap_or_else(|p| p.into_inner()).stop(&bot);
             let mut app = state.app.write().await;
             if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
                 row.status = BotStatus::Dead;
