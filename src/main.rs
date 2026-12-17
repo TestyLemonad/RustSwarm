@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, RwLock};
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    bot::ensure_allowed_targets_file()?;
     let state = Arc::new(RwLock::new(state::AppState::default()));
     let (commands_tx, commands_rx) = mpsc::channel(64);
     let bot_state = Arc::clone(&state);

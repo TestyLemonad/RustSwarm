@@ -1,4 +1,4 @@
-use crate::state::{AppState, BotRow, Command, LogKind};
+use crate::state::{validate_host_port, AppState, BotRow, Command, LogKind};
 use azalea::{
     Account, Client, Event, GameProfileComponent,
     ecs::query::With,
@@ -9,7 +9,7 @@ use azalea::{
 };
 use azalea_viaversion::ViaVersionPlugin;
 use rand::Rng;
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::{fs, net::IpAddr, path::Path, sync::Arc, time::{Duration, Instant}};
 use tokio::{sync::{mpsc, RwLock}, task::JoinHandle};
 
 #[derive(Clone, Component, Default)]
@@ -18,13 +18,23 @@ struct BotState { app: Arc<RwLock<AppState>>, last_attack: Arc<std::sync::Mutex<
 #[derive(Clone, Resource)]
 struct SwarmState(Arc<RwLock<AppState>>);
 
+const ALLOWED_TARGETS_FILE: &str = "allowed_targets.txt";
+
+/// Create the operator-managed destination allowlist on first launch.
+pub fn ensure_allowed_targets_file() -> eyre::Result<()> {
+    if !Path::new(ALLOWED_TARGETS_FILE).exists() {
+        fs::write(ALLOWED_TARGETS_FILE, "# Trusted Minecraft test servers: host:port, one per line.\nlocalhost:25565\n")?;
+    }
+    Ok(())
+}
+
 pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
     let mut swarm_task: Option<JoinHandle<()>> = None;
     while let Some(command) = rx.recv().await {
         match command {
             Command::Connect { address, version, count } => {
-                if !is_local_address(&address) {
-                    app.write().await.log("[RustSwarm] Only loopback/local server addresses are accepted (localhost, 127.0.0.1, [::1]).", LogKind::Error);
+                if !is_allowed_target(&address) {
+                    app.write().await.log("[RustSwarm] Destination rejected. Use localhost, a private LAN IPv4 address, or add its exact host:port to allowed_targets.txt.", LogKind::Error);
                     continue;
                 }
                 if let Some(task) = swarm_task.take() { task.abort(); }
@@ -32,7 +42,7 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                     let mut state = app.write().await;
                     state.address = address.clone(); state.version = version.clone(); state.target = None;
                     state.bots = (0..count).map(|i| BotRow { name: format!("rsw{:02}", i + 1), status: "Connecting".into(), hp: "—".into(), ping: "—".into(), coords: "—".into(), action: "Idle".into() }).collect();
-                    state.log(format!("[RustSwarm] Starting {count} local test client(s) for {address} via {version}."), LogKind::System);
+                    state.log(format!("[RustSwarm] Starting {count} test client(s) for {address} via {version}."), LogKind::System);
                 }
                 let app_ref = Arc::clone(&app);
                 swarm_task = Some(tokio::spawn(async move {
@@ -59,10 +69,9 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
             }
             Command::Mode(mode) => { let mut state = app.write().await; state.mode = mode.clone(); state.log(format!("[RustSwarm] PvP test mode set to {mode}."), LogKind::System); }
             Command::Chat(message) => {
-                // This implementation restricts all network destinations to loopback, and chat is
-                // only issued by the locally configured test clients.
+                // Chat is sent only through clients connected to an accepted test destination.
                 app.write().await.pending_chat.push(message.clone());
-                app.write().await.log(format!("[RustSwarm] Queued local test chat: {message}"), LogKind::System);
+                app.write().await.log(format!("[RustSwarm] Queued test chat: {message}"), LogKind::System);
             }
             Command::Quit => {
                 if let Some(task) = swarm_task.take() { task.abort(); }
@@ -74,9 +83,21 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
     if let Some(task) = swarm_task { task.abort(); }
 }
 
-fn is_local_address(address: &str) -> bool {
-    let host = address.rsplit_once(':').map(|(host, _)| host).unwrap_or(address).trim_matches(['[', ']']);
-    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+fn is_allowed_target(address: &str) -> bool {
+    let Ok((host, port)) = validate_host_port(address) else { return false; };
+    if host == "localhost" { return true; }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if ip.is_loopback() { return true; }
+        if let IpAddr::V4(ip) = ip {
+            let [a, b, _, _] = ip.octets();
+            if a == 10 || (a == 192 && b == 168) || (a == 172 && (16..=31).contains(&b)) { return true; }
+        }
+    }
+    let Ok(contents) = fs::read_to_string(ALLOWED_TARGETS_FILE) else { return false; };
+    contents.lines().map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| validate_host_port(line).ok())
+        .any(|(allowed_host, allowed_port)| allowed_host == host && allowed_port == port)
 }
 
 async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result<()> {

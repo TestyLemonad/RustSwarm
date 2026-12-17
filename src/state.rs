@@ -52,12 +52,35 @@ impl AppState {
     }
 }
 
+/// Validate a DNS name or IP literal with an explicit TCP port. Bracketed IPv6 is accepted.
+pub fn validate_host_port(value: &str) -> Result<(String, u16), String> {
+    let (host, port) = if let Some(rest) = value.strip_prefix('[') {
+        let (host, port) = rest.split_once("]:").ok_or("Use host:port (bracket IPv6, e.g. [::1]:25565)")?;
+        let ip: std::net::Ipv6Addr = host.parse().map_err(|_| "Invalid IPv6 address")?;
+        (ip.to_string(), port)
+    } else {
+        let (host, port) = value.rsplit_once(':').ok_or("Address must be host:port")?;
+        if host.is_empty() || host.contains(':') { return Err("IPv6 addresses must be enclosed in brackets".into()); }
+        (host.to_string(), port)
+    };
+    let port: u16 = port.parse().map_err(|_| "Port must be between 1 and 65535")?;
+    if port == 0 { return Err("Port must be between 1 and 65535".into()); }
+    if host.parse::<std::net::IpAddr>().is_err() {
+        if host.len() > 253 || host.is_empty() || !host.split('.').all(|label| {
+            !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) { return Err("Invalid hostname".into()); }
+    }
+    Ok((host.to_ascii_lowercase(), port))
+}
+
 pub fn parse_command(raw: &str) -> Result<Option<Command>, String> {
     let mut words = raw.trim().split_whitespace();
     let Some(cmd) = words.next() else { return Ok(None) };
     match cmd {
         "/connect" => {
             let address = words.next().ok_or("Usage: /connect <ip:port> <version> <count>")?;
+            validate_host_port(address)?;
             let version = words.next().ok_or("Usage: /connect <ip:port> <version> <count>")?;
             let count: usize = words.next().ok_or("Usage: /connect <ip:port> <version> <count>")?.parse().map_err(|_| "count must be a number")?;
             if words.next().is_some() || count == 0 || count > 100 { return Err("Use 1–100 clients in an authorized test environment".into()); }
@@ -77,5 +100,20 @@ pub async fn submit(tx: &mpsc::Sender<Command>, state: &tokio::sync::RwLock<AppS
         Ok(Some(command)) => { if tx.send(command).await.is_err() { state.write().await.log("[RustSwarm] Worker unavailable", LogKind::Error); } }
         Ok(None) => {}
         Err(error) => state.write().await.log(format!("[RustSwarm] {error}"), LogKind::Error),
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::validate_host_port;
+
+    #[test]
+    fn validates_ipv4_dns_and_bracketed_ipv6_targets() {
+        assert_eq!(validate_host_port("192.168.1.20:25565").unwrap(), ("192.168.1.20".into(), 25565));
+        assert_eq!(validate_host_port("Test.Server:25565").unwrap(), ("test.server".into(), 25565));
+        assert_eq!(validate_host_port("[::1]:25565").unwrap(), ("::1".into(), 25565));
+        assert!(validate_host_port("server:0").is_err());
+        assert!(validate_host_port("server:nope").is_err());
+        assert!(validate_host_port("::1:25565").is_err());
     }
 }
