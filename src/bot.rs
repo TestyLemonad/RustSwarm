@@ -51,7 +51,7 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                     state.log(format!("[RustSwarm] Starting {count} test client(s) for {address} via {version}."), LogKind::System);
                 }
                 let app_ref = Arc::clone(&app);
-                swarm_task = Some(tokio::spawn(async move {
+                swarm_task = Some(tokio::task::spawn_local(async move {
                     let plugin = ViaVersionPlugin::start(version).await;
                     let mut builder = SwarmBuilder::new().add_plugins(plugin).set_handler(bot_handler).set_swarm_handler(swarm_handler).set_swarm_state(SwarmState(Arc::clone(&app_ref)));
                     for i in 0..count {
