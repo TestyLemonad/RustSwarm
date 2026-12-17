@@ -171,7 +171,7 @@ async fn swarm_handler(swarm: Swarm, event: SwarmEvent, SwarmState(app): SwarmSt
         }
         SwarmEvent::Tick => {
             let message = { let mut state = app.write().await; state.pending_chat.pop() };
-            if let Some(message) = message { for (bot, _) in swarm { bot.chat(message.clone()); } }
+            if let Some(message) = message { for bot in swarm { bot.chat(message.clone()); } }
         }
         _ => {}
     }
