@@ -1,6 +1,6 @@
 use crate::state::{validate_host_port, AppState, BotRow, Command, LogKind};
 use azalea::{
-    Account, Client, Event, GameProfileComponent,
+    Account, Client, Event, player::GameProfileComponent,
     ecs::query::With,
     entity::metadata::{Health, Player},
     pathfinder::{PathfinderClientExt, goals::RadiusGoal},
@@ -126,7 +126,7 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
                 }
             }
             if let Some(target_name) = target {
-                let target_entity = bot.any_entity_by::<&GameProfileComponent, With<Player>>(|p| p.name == target_name)?;
+                let target_entity = bot.any_entity_by::<&GameProfileComponent, With<Player>>(|p: &GameProfileComponent| p.name == target_name)?;
                 if let Some(entity) = target_entity {
                     let target_pos = entity.position()?;
                     let bot_pos = bot.position()?;
