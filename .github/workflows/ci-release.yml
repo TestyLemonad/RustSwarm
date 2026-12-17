@@ -50,8 +50,8 @@ jobs:
         if: failure()
         run: |
           if [[ -f rust-check.log ]]; then
-            grep -E '(^error(\[[^]]+\])?:|: error(\[[^]]+\])?:)' rust-check.log | tail -n 30 | while IFS= read -r line; do
-              echo "::error::$line"
+            tail -n 50 rust-check.log | while IFS= read -r line; do
+              echo "::error title=Rust check output::$line"
             done
           fi
         shell: bash
