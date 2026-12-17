@@ -12,10 +12,16 @@ use rand::Rng;
 use std::{fs, net::IpAddr, path::Path, sync::Arc, time::{Duration, Instant}};
 use tokio::{sync::{mpsc, RwLock}, task::JoinHandle};
 
-#[derive(Clone, Component, Default)]
+#[derive(Clone, Component)]
 struct BotState { app: Arc<RwLock<AppState>>, last_attack: Arc<std::sync::Mutex<Instant>> }
 
-#[derive(Clone, Resource)]
+impl Default for BotState {
+    fn default() -> Self {
+        Self { app: Arc::new(RwLock::new(AppState::default())), last_attack: Arc::new(std::sync::Mutex::new(Instant::now())) }
+    }
+}
+
+#[derive(Clone, Resource, Default)]
 struct SwarmState(Arc<RwLock<AppState>>);
 
 const ALLOWED_TARGETS_FILE: &str = "allowed_targets.txt";
