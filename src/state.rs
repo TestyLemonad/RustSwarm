@@ -1,119 +1,398 @@
-use std::time::Instant;
-use tokio::sync::mpsc;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    fs,
+    io,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+
+pub const CONFIG_FILE: &str = "config.json";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CombatMode {
+    #[default]
+    Cooldown,
+    ClickSpam,
+}
+
+impl CombatMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cooldown => "Режим 1.9+ · По кулдауну",
+            Self::ClickSpam => "Режим 1.8 · Спам кликами",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub address: String,
+    pub version: String,
+    pub bot_count: usize,
+    pub join_delay_ms: u64,
+    pub mode: CombatMode,
+    pub cps: u8,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            address: "localhost:25565".into(),
+            version: "1.21.4".into(),
+            bot_count: 1,
+            join_delay_ms: 1000,
+            mode: CombatMode::Cooldown,
+            cps: 10,
+        }
+    }
+}
+
+impl AppSettings {
+    /// Read settings from `config.json`; missing or malformed settings fall back to defaults.
+    pub fn load() -> (Self, Option<String>) {
+        let contents = match fs::read_to_string(CONFIG_FILE) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            Err(error) => {
+                return (
+                    Self::default(),
+                    Some(format!("Не удалось прочитать {CONFIG_FILE}: {error}")),
+                );
+            }
+        };
+
+        match serde_json::from_str::<Self>(&contents) {
+            Ok(settings) => (settings.sanitized(), None),
+            Err(error) => (
+                Self::default(),
+                Some(format!("Не удалось разобрать {CONFIG_FILE}: {error}")),
+            ),
+        }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let contents = serde_json::to_string_pretty(self)
+            .map_err(|error| format!("Не удалось сериализовать настройки: {error}"))?;
+        fs::write(CONFIG_FILE, contents)
+            .map_err(|error| format!("Не удалось сохранить {CONFIG_FILE}: {error}"))
+    }
+
+    pub fn sanitized(mut self) -> Self {
+        self.address = if self.address.trim().is_empty() {
+            Self::default().address
+        } else {
+            self.address.trim().to_owned()
+        };
+        self.version = if self.version.trim().is_empty() {
+            Self::default().version
+        } else {
+            self.version.trim().to_owned()
+        };
+        self.bot_count = self.bot_count.clamp(1, 50);
+        self.join_delay_ms = self.join_delay_ms.min(60_000);
+        self.cps = self.cps.clamp(6, 16);
+        self
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Command {
-    Connect { address: String, version: String, count: usize },
+    Connect {
+        address: String,
+        version: String,
+        count: usize,
+        join_delay_ms: u64,
+    },
+    Disconnect,
     Attack { nickname: String },
     Stop,
-    Mode(String),
-    Chat(String),
+    Mode(CombatMode),
+    Cps(u8),
+    Chat(ChatMessage),
+    JumpAll,
+    ToggleSneak,
     Quit,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatMessage {
+    pub text: String,
+    /// `None` means send from every connected bot.
+    pub bot: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum SwarmAction {
+    Jump,
+    Crouch(bool),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BotStatus {
+    Connecting,
+    Online,
+    Dead,
+    Offline,
+}
+
+impl BotStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connecting => "Подключение",
+            Self::Online => "В сети",
+            Self::Dead => "Погиб",
+            Self::Offline => "Отключен",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BotAction {
+    Waiting,
+    Moving,
+    Interacting,
+}
+
+impl BotAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "Ожидание",
+            Self::Moving => "Движение к цели",
+            Self::Interacting => "Взаимодействие",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct BotRow {
     pub name: String,
-    pub status: String,
-    pub hp: String,
-    pub ping: String,
-    pub coords: String,
-    pub action: String,
+    pub status: BotStatus,
+    pub hp: f32,
+    pub coords: Option<[f64; 3]>,
+    pub action: BotAction,
+}
+
+impl BotRow {
+    pub fn connecting(name: String) -> Self {
+        Self {
+            name,
+            status: BotStatus::Connecting,
+            hp: 20.0,
+            coords: None,
+            action: BotAction::Waiting,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LogKind {
+    System,
+    Chat,
+    Error,
 }
 
 #[derive(Clone, Debug)]
-pub struct LogLine { pub text: String, pub kind: LogKind }
-#[derive(Clone, Copy, Debug)]
-pub enum LogKind { System, Chat, Error }
+pub struct LogLine {
+    pub text: String,
+    pub kind: LogKind,
+}
 
+#[derive(Clone, Default)]
+pub struct RepaintHandle(Arc<Mutex<Option<egui::Context>>>);
+
+impl RepaintHandle {
+    pub fn attach(&self, context: egui::Context) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = Some(context);
+        }
+    }
+
+    pub fn request(&self) {
+        if let Ok(slot) = self.0.lock() {
+            if let Some(context) = slot.as_ref() {
+                context.request_repaint();
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct AppState {
     pub bots: Vec<BotRow>,
     pub logs: Vec<LogLine>,
     pub address: String,
     pub version: String,
     pub target: Option<String>,
-    pub mode: String,
+    pub mode: CombatMode,
+    pub cps: u8,
     pub started: Instant,
     pub quit: bool,
-    pub scroll: u16,
-    pub follow: bool,
-    pub pending_chat: Vec<String>,
+    pub swarm_active: bool,
+    pub players: Vec<String>,
+    pub visible_players_by_bot: HashMap<String, Vec<String>>,
+    pub pending_chat: VecDeque<ChatMessage>,
+    pub pending_actions: VecDeque<SwarmAction>,
+    pub sneaking: bool,
+    pub repaint: RepaintHandle,
 }
-impl Default for AppState {
-    fn default() -> Self {
-        Self { bots: Vec::new(), logs: vec![LogLine { text: "[RustSwarm] Dashboard ready. Authorized test environments only.".into(), kind: LogKind::System }], address: "not connected".into(), version: "auto".into(), target: None, mode: "1.9".into(), started: Instant::now(), quit: false, scroll: 0, follow: true, pending_chat: Vec::new() }
+
+impl AppState {
+    pub fn with_settings(settings: &AppSettings) -> Self {
+        let mut state = Self::default();
+        state.version = settings.version.clone();
+        state.mode = settings.mode;
+        state.cps = settings.cps;
+        state
+    }
+
+    pub fn log(&mut self, text: impl Into<String>, kind: LogKind) {
+        self.logs.push(LogLine {
+            text: text.into(),
+            kind,
+        });
+        if self.logs.len() > 1500 {
+            self.logs.drain(..500);
+        }
+        self.repaint.request();
+    }
+
+    pub fn request_repaint(&self) {
+        self.repaint.request();
+    }
+
+    pub fn online_count(&self) -> usize {
+        self.bots
+            .iter()
+            .filter(|bot| bot.status == BotStatus::Online)
+            .count()
+    }
+
+    pub fn update_visible_players(&mut self, bot_name: String, mut names: Vec<String>) {
+        let swarm_names: BTreeSet<String> = self.bots.iter().map(|bot| bot.name.clone()).collect();
+        names.retain(|name| !swarm_names.contains(name));
+        names.sort_unstable_by_key(|name| name.to_ascii_lowercase());
+        names.dedup();
+        self.visible_players_by_bot.insert(bot_name, names);
+        self.rebuild_player_list();
+    }
+
+    pub fn remove_bot_visibility(&mut self, bot_name: &str) {
+        self.visible_players_by_bot.remove(bot_name);
+        self.rebuild_player_list();
+    }
+
+    fn rebuild_player_list(&mut self) {
+        let mut names = BTreeSet::new();
+        for visible in self.visible_players_by_bot.values() {
+            names.extend(visible.iter().cloned());
+        }
+        self.players = names.into_iter().collect();
+        self.repaint.request();
     }
 }
-impl AppState {
-    pub fn log(&mut self, text: impl Into<String>, kind: LogKind) {
-        self.logs.push(LogLine { text: text.into(), kind });
-        if self.logs.len() > 1500 { self.logs.drain(..500); }
-        if self.follow { self.scroll = self.logs.len().saturating_sub(1).min(u16::MAX as usize) as u16; }
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            bots: Vec::new(),
+            logs: vec![LogLine {
+                text: "Интерфейс готов. Используйте только разрешенные тестовые серверы.".into(),
+                kind: LogKind::System,
+            }],
+            address: "—".into(),
+            version: "1.21.4".into(),
+            target: None,
+            mode: CombatMode::Cooldown,
+            cps: 10,
+            started: Instant::now(),
+            quit: false,
+            swarm_active: false,
+            players: Vec::new(),
+            visible_players_by_bot: HashMap::new(),
+            pending_chat: VecDeque::new(),
+            pending_actions: VecDeque::new(),
+            sneaking: false,
+            repaint: RepaintHandle::default(),
+        }
     }
 }
 
 /// Validate a DNS name or IP literal with an explicit TCP port. Bracketed IPv6 is accepted.
 pub fn validate_host_port(value: &str) -> Result<(String, u16), String> {
     let (host, port) = if let Some(rest) = value.strip_prefix('[') {
-        let (host, port) = rest.split_once("]:").ok_or("Use host:port (bracket IPv6, e.g. [::1]:25565)")?;
+        let (host, port) = rest
+            .split_once("]:")
+            .ok_or("Use host:port (bracket IPv6, e.g. [::1]:25565)")?;
         let ip: std::net::Ipv6Addr = host.parse().map_err(|_| "Invalid IPv6 address")?;
         (ip.to_string(), port)
     } else {
         let (host, port) = value.rsplit_once(':').ok_or("Address must be host:port")?;
-        if host.is_empty() || host.contains(':') { return Err("IPv6 addresses must be enclosed in brackets".into()); }
+        if host.is_empty() || host.contains(':') {
+            return Err("IPv6 addresses must be enclosed in brackets".into());
+        }
         (host.to_string(), port)
     };
-    let port: u16 = port.parse().map_err(|_| "Port must be between 1 and 65535")?;
-    if port == 0 { return Err("Port must be between 1 and 65535".into()); }
-    if host.parse::<std::net::IpAddr>().is_err() {
-        if host.len() > 253 || host.is_empty() || !host.split('.').all(|label| {
-            !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        }) { return Err("Invalid hostname".into()); }
+    let port: u16 = port
+        .parse()
+        .map_err(|_| "Port must be between 1 and 65535")?;
+    if port == 0 {
+        return Err("Port must be between 1 and 65535".into());
+    }
+    if host.parse::<std::net::IpAddr>().is_err()
+        && (host.len() > 253
+            || host.is_empty()
+            || !host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }))
+    {
+        return Err("Invalid hostname".into());
     }
     Ok((host.to_ascii_lowercase(), port))
 }
 
-pub fn parse_command(raw: &str) -> Result<Option<Command>, String> {
-    let mut words = raw.trim().split_whitespace();
-    let Some(cmd) = words.next() else { return Ok(None) };
-    match cmd {
-        "/connect" => {
-            let address = words.next().ok_or("Usage: /connect <ip:port> <version> <count>")?;
-            validate_host_port(address)?;
-            let version = words.next().ok_or("Usage: /connect <ip:port> <version> <count>")?;
-            let count: usize = words.next().ok_or("Usage: /connect <ip:port> <version> <count>")?.parse().map_err(|_| "count must be a number")?;
-            if words.next().is_some() || count == 0 || count > 100 { return Err("Use 1–100 clients in an authorized test environment".into()); }
-            Ok(Some(Command::Connect { address: address.into(), version: version.into(), count }))
-        }
-        "/attack" => { let nickname = words.next().ok_or("Usage: /attack <nickname>")?; if words.next().is_some() { return Err("Usage: /attack <nickname>".into()); } Ok(Some(Command::Attack { nickname: nickname.into() })) },
-        "/stop" => Ok(Some(Command::Stop)),
-        "/mode" => { let m = words.next().ok_or("Usage: /mode <1.8 | 1.9>")?; if !["1.8", "1.9"].contains(&m) { return Err("Mode must be 1.8 or 1.9".into()); } Ok(Some(Command::Mode(m.into()))) }
-        "/chat" => { let message = raw.trim().strip_prefix("/chat").unwrap_or("").trim(); if message.is_empty() { return Err("Usage: /chat <message>".into()); } Ok(Some(Command::Chat(message.into()))) }
-        "/quit" => Ok(Some(Command::Quit)),
-        _ => Err("Unknown command. Try /connect, /stop, /mode, /chat, /quit".into()),
-    }
-}
-
-pub async fn submit(tx: &mpsc::Sender<Command>, state: &tokio::sync::RwLock<AppState>, raw: &str) {
-    match parse_command(raw) {
-        Ok(Some(command)) => { if tx.send(command).await.is_err() { state.write().await.log("[RustSwarm] Worker unavailable", LogKind::Error); } }
-        Ok(None) => {}
-        Err(error) => state.write().await.log(format!("[RustSwarm] {error}"), LogKind::Error),
-    }
-}
-
 #[cfg(test)]
-mod address_tests {
-    use super::validate_host_port;
+mod tests {
+    use super::{validate_host_port, AppSettings};
 
     #[test]
     fn validates_ipv4_dns_and_bracketed_ipv6_targets() {
-        assert_eq!(validate_host_port("192.168.1.20:25565").unwrap(), ("192.168.1.20".into(), 25565));
-        assert_eq!(validate_host_port("Test.Server:25565").unwrap(), ("test.server".into(), 25565));
-        assert_eq!(validate_host_port("[::1]:25565").unwrap(), ("::1".into(), 25565));
+        assert_eq!(
+            validate_host_port("192.168.1.20:25565").unwrap(),
+            ("192.168.1.20".into(), 25565)
+        );
+        assert_eq!(
+            validate_host_port("Test.Server:25565").unwrap(),
+            ("test.server".into(), 25565)
+        );
+        assert_eq!(
+            validate_host_port("[::1]:25565").unwrap(),
+            ("::1".into(), 25565)
+        );
         assert!(validate_host_port("server:0").is_err());
         assert!(validate_host_port("server:nope").is_err());
         assert!(validate_host_port("::1:25565").is_err());
+    }
+
+    #[test]
+    fn settings_are_clamped_to_supported_gui_ranges() {
+        let settings = AppSettings {
+            bot_count: 100,
+            cps: 2,
+            join_delay_ms: u64::MAX,
+            ..AppSettings::default()
+        }
+        .sanitized();
+        assert_eq!(settings.bot_count, 50);
+        assert_eq!(settings.cps, 6);
+        assert_eq!(settings.join_delay_ms, 60_000);
     }
 }

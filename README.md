@@ -1,10 +1,10 @@
 # RustSwarm
 
-RustSwarm is a Rust terminal dashboard for Minecraft test environments. It provides an async Ratatui interface, Azalea-based test clients, event logging, and local combat-mechanics test controls.
+RustSwarm is a native desktop dashboard for authorized Minecraft test environments. The interface is built with `eframe` + `egui`; the Azalea swarm runs on a separate Tokio thread, so network activity does not block window rendering. The dashboard includes bot health/position monitoring, visible-player selection, combat test controls, and a filtered chat/event stream.
 
-## Build
+## Build and run
 
-Requires the nightly Rust toolchain (Azalea's toolchain requirement):
+Requires the nightly Rust toolchain (Azalea's toolchain requirement) and the native GUI development libraries for your platform:
 
 ```sh
 cargo check
@@ -19,15 +19,17 @@ mc-test.example.net:25565
 203.0.113.10:25565
 ```
 
+The connection panel's server, Minecraft version, bot count, and join delay are saved to `config.json` when **Connect Swarm** is pressed and restored on the next launch. Combat mode and CPS are saved alongside those settings.
+
 Only use this tool against servers you own or are explicitly authorized to test. Protect the allowlist as an operator-controlled configuration file.
 
-## Dashboard commands
+## Dashboard
 
-- `/connect <host:port> <version> <count>` — connect 1–100 offline test clients through ViaVersion to an allowed target.
-- `/attack <nickname>` — set the test target for the clients.
-- `/stop` — clear the target and stop pathfinding.
-- `/mode <1.8 | 1.9>` — select the displayed/test attack mode.
-- `/chat <message>` — send chat from connected clients.
-- `/quit` — exit cleanly. `Esc` and `Ctrl+C` also exit.
+- Connect to an allowed `host:port` using one of the Minecraft version presets or enter a custom version.
+- Monitor each client's connection status, health, and coordinates in the swarm panel.
+- Select a visible player to set the PvP/follow target. **Stop** clears the target without disconnecting the swarm.
+- Choose cooldown-based 1.9+ combat or configure 6–16 CPS for the 1.8 click test mode.
+- Use the quick actions to jump or toggle crouching for all bots, or open `allowed_targets.txt` in the system editor.
+- Filter the event stream, then send chat from a selected bot or from all connected bots.
 
-Use the mouse wheel or arrow keys to navigate the event stream and command history.
+The CI workflow checks Windows and Ubuntu builds and stages release binaries for Windows, Linux, and macOS. The executable remains named `rustswarm` (or `rustswarm.exe` on Windows).
