@@ -12,7 +12,6 @@ use tokio::{
 };
 
 fn main() -> Result<()> {
-    bot::ensure_allowed_targets_file()?;
     let (settings, config_warning) = state::AppSettings::load();
     let mut initial_state = state::AppState::with_settings(&settings);
     if let Some(warning) = config_warning {
