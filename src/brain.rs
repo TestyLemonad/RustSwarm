@@ -29,6 +29,7 @@ use std::{
 };
 
 const REACH: f64 = 3.0;
+const PICKUP_DISTANCE: f64 = 1.0;
 const REPLAN_INTERVAL: Duration = Duration::from_millis(450);
 const STUCK_TIMEOUT: Duration = Duration::from_millis(1500);
 const EQUIP_INTERVAL: Duration = Duration::from_millis(350);
@@ -454,7 +455,7 @@ impl Brain {
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((distance, item_position)) = candidates.first().copied() {
-            if distance <= 1.8 {
+            if distance <= PICKUP_DISTANCE {
                 self.stop_loot(bot);
                 bot.look_at(item_position);
                 return BotAction::Trading;
@@ -527,7 +528,7 @@ impl Brain {
 
         if let Some(target) = self.loot_target.clone() {
             let (action, keep) =
-                self.execute_loot_target(bot, target.clone(), combat_mode, gear, now);
+                self.execute_loot_target(bot, target.clone(), combat_mode, gear, shared, now);
             if keep {
                 self.loot_target = Some(target);
             } else {
@@ -722,8 +723,28 @@ impl Brain {
         mut target: LootTarget,
         combat_mode: CombatMode,
         gear: &GearContext,
+        shared: &Arc<Mutex<SharedGear>>,
         now: Instant,
     ) -> (BotAction, bool) {
+        let key = target.key().to_owned();
+        let name = bot.username().to_string();
+        let claimed = {
+            let mut shared = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            shared.claim(&key, &name, now)
+        };
+        if !claimed {
+            if matches!(&target, LootTarget::Container(_)) {
+                if let Ok(container) = bot.get_container() {
+                    if container.id() != 0 {
+                        container.send_close();
+                    }
+                }
+            }
+            return (BotAction::Searching, false);
+        }
+
         match &mut target {
             LootTarget::Entity(entity) => self.execute_entity_loot(bot, entity, gear, now),
             LootTarget::Container(container) => {
@@ -764,7 +785,7 @@ impl Brain {
                 let distance = bot
                     .position()
                     .map_or(f64::INFINITY, |p| p.distance_to(position));
-                if distance <= 1.8 {
+                if distance <= PICKUP_DISTANCE {
                     self.stop_loot_route(bot);
                     bot.look_at(position);
                     (BotAction::Looting, true)
