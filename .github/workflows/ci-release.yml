@@ -16,7 +16,7 @@ jobs:
     name: Check (${{ matrix.os }} / ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     env:
-      CARGO_BUILD_JOBS: 2
+      CARGO_BUILD_JOBS: 1
     strategy:
       fail-fast: false
       matrix:
@@ -70,7 +70,7 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     env:
-      CARGO_BUILD_JOBS: 2
+      CARGO_BUILD_JOBS: 1
     strategy:
       fail-fast: false
       matrix:
