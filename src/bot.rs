@@ -7,9 +7,9 @@ use azalea::{
     entity::metadata::{Health, Player},
     pathfinder::{goals::RadiusGoal, PathfinderClientExt},
     player::GameProfileComponent,
-    prelude::{Component, Resource},
+    prelude::{Account, Component, Resource},
     swarm::{prelude::*, SwarmBuilder},
-    Account, Client, Event,
+    Client, Event,
 };
 use azalea_viaversion::ViaVersionPlugin;
 use std::{
@@ -28,6 +28,15 @@ use tokio::{
 struct BotState {
     app: Arc<RwLock<AppState>>,
     last_attack: Arc<Mutex<Instant>>,
+}
+
+impl Default for BotState {
+    fn default() -> Self {
+        Self {
+            app: Arc::new(RwLock::new(AppState::default())),
+            last_attack: Arc::new(Mutex::new(Instant::now())),
+        }
+    }
 }
 
 #[derive(Clone, Resource, Default)]
