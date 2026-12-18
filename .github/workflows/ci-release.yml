@@ -47,6 +47,9 @@ jobs:
             echo "::error title=Cargo check details::$details"
             exit "$cargo_status"
           fi
+      - name: Test
+        shell: bash
+        run: cargo test --target ${{ matrix.target }}
 
   release:
     if: github.event_name == 'push'

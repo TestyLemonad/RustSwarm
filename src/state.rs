@@ -26,6 +26,36 @@ impl CombatMode {
     }
 }
 
+/// The high-level behavior of the whole swarm. This is deliberately separate
+/// from [`CombatMode`], which only selects the combat rules used in attack
+/// mode.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwarmMode {
+    #[default]
+    Attack,
+    Wait,
+    SearchGear,
+}
+
+impl SwarmMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Attack => "Атака",
+            Self::Wait => "Ожидание",
+            Self::SearchGear => "Поиск снаряжения",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Attack => "Следовать за целью и атаковать её.",
+            Self::Wait => "Остановить движение, атаки и лут.",
+            Self::SearchGear => "Искать и лутать снаряжение, затем оптимизировать войско.",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -34,6 +64,7 @@ pub struct AppSettings {
     pub bot_count: usize,
     pub join_delay_ms: u64,
     pub mode: CombatMode,
+    pub swarm_mode: SwarmMode,
     pub cps: u8,
 }
 
@@ -45,6 +76,7 @@ impl Default for AppSettings {
             bot_count: 1,
             join_delay_ms: 1000,
             mode: CombatMode::Cooldown,
+            swarm_mode: SwarmMode::Attack,
             cps: 10,
         }
     }
@@ -112,6 +144,7 @@ pub enum Command {
     Attack { nickname: String },
     Stop,
     Mode(CombatMode),
+    SwarmMode(SwarmMode),
     Cps(u8),
     Chat(ChatMessage),
     JumpAll,
@@ -156,6 +189,9 @@ pub enum BotAction {
     Waiting,
     Moving,
     Interacting,
+    Searching,
+    Looting,
+    Trading,
 }
 
 impl BotAction {
@@ -164,6 +200,9 @@ impl BotAction {
             Self::Waiting => "Ожидание",
             Self::Moving => "Движение к цели",
             Self::Interacting => "Взаимодействие",
+            Self::Searching => "Поиск снаряжения",
+            Self::Looting => "Лут",
+            Self::Trading => "Обмен снаряжением",
         }
     }
 }
@@ -229,6 +268,7 @@ pub struct AppState {
     pub version: String,
     pub target: Option<String>,
     pub mode: CombatMode,
+    pub swarm_mode: SwarmMode,
     pub cps: u8,
     pub started: Instant,
     pub quit: bool,
@@ -246,6 +286,7 @@ impl AppState {
         let mut state = Self::default();
         state.version = settings.version.clone();
         state.mode = settings.mode;
+        state.swarm_mode = settings.swarm_mode;
         state.cps = settings.cps;
         state
     }
@@ -308,6 +349,7 @@ impl Default for AppState {
             version: "1.21.4".into(),
             target: None,
             mode: CombatMode::Cooldown,
+            swarm_mode: SwarmMode::Attack,
             cps: 10,
             started: Instant::now(),
             quit: false,

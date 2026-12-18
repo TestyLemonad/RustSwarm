@@ -1,6 +1,6 @@
 use crate::state::{
     validate_host_port, AppSettings, AppState, BotRow, BotStatus, ChatMessage, Command,
-    CombatMode, LogKind, LogLine,
+    CombatMode, LogKind, LogLine, SwarmMode,
 };
 use eframe::egui::{self, Color32, RichText};
 use std::{sync::Arc, time::Duration};
@@ -54,6 +54,7 @@ impl RustSwarmApp {
         if let Ok(mut app_state) = state.try_write() {
             app_state.repaint.attach(creation_context.egui_ctx.clone());
             app_state.mode = settings.mode;
+            app_state.swarm_mode = settings.swarm_mode;
             app_state.cps = settings.cps;
         }
         let snapshot = state
@@ -129,6 +130,13 @@ impl RustSwarmApp {
         if self.settings.mode != mode {
             self.settings.mode = mode;
             self.dispatch(Command::Mode(mode));
+        }
+    }
+
+    fn select_swarm_mode(&mut self, mode: SwarmMode) {
+        if self.settings.swarm_mode != mode {
+            self.settings.swarm_mode = mode;
+            self.dispatch(Command::SwarmMode(mode));
         }
     }
 
@@ -318,6 +326,32 @@ impl RustSwarmApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.label(
+                    RichText::new("РЕЖИМ РОЯ")
+                        .size(12.0)
+                        .strong()
+                        .color(MUTED),
+                );
+                ui.add_space(4.0);
+                let mut selected_swarm_mode = None;
+                for mode in [SwarmMode::Attack, SwarmMode::Wait, SwarmMode::SearchGear] {
+                    if ui
+                        .selectable_label(self.settings.swarm_mode == mode, mode.label())
+                        .clicked()
+                    {
+                        selected_swarm_mode = Some(mode);
+                    }
+                }
+                if let Some(mode) = selected_swarm_mode {
+                    self.select_swarm_mode(mode);
+                }
+                ui.label(
+                    RichText::new(self.settings.swarm_mode.description())
+                        .size(10.5)
+                        .color(MUTED),
+                );
+                ui.add_space(10.0);
+                ui.separator();
                 ui.label(
                     RichText::new("ЦЕЛЬ · PvP / СЛЕДОВАНИЕ")
                         .size(12.0)

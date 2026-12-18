@@ -1,5 +1,6 @@
 mod bot;
 mod brain;
+mod gear;
 mod state;
 mod ui;
 
