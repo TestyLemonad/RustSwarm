@@ -5,6 +5,7 @@ use crate::state::{
     SwarmAction, SwarmMode,
 };
 use azalea::{
+    ecs::entity::Entity,
     entity::{inventory::Inventory, metadata::Health},
     player::GameProfileComponent,
     prelude::{Account, Component, Resource},
@@ -22,11 +23,40 @@ use tokio::{
     task::JoinHandle,
 };
 
+const CONFIG_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const PLAYER_SCAN_INTERVAL: Duration = Duration::from_millis(150);
+const INVENTORY_SYNC_INTERVAL: Duration = Duration::from_millis(500);
+const STATUS_PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
+const ONLINE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Component)]
 struct BotState {
     app: Arc<RwLock<AppState>>,
     brain: Arc<Mutex<Brain>>,
     gear: Arc<Mutex<SharedGear>>,
+    runtime: Arc<Mutex<BotTickCache>>,
+}
+
+#[derive(Clone)]
+struct BotConfig {
+    target: Option<String>,
+    swarm_mode: SwarmMode,
+    combat_mode: crate::state::CombatMode,
+    cps: u8,
+}
+
+#[derive(Default)]
+struct BotTickCache {
+    config: Option<BotConfig>,
+    last_config_refresh: Option<Instant>,
+    last_player_scan: Option<Instant>,
+    scanned_target: Option<Option<String>>,
+    target_entity: Option<Entity>,
+    visible_players: Vec<String>,
+    visible_players_dirty: bool,
+    observed_swarm_mode: Option<SwarmMode>,
+    next_inventory_sync: Option<Instant>,
+    last_status_publish: Option<Instant>,
 }
 
 impl Default for BotState {
@@ -35,12 +65,40 @@ impl Default for BotState {
             app: Arc::new(RwLock::new(AppState::default())),
             brain: Arc::new(Mutex::new(Brain::default())),
             gear: Arc::new(Mutex::new(SharedGear::default())),
+            runtime: Arc::new(Mutex::new(BotTickCache::default())),
         }
     }
 }
 
 #[derive(Clone, Resource, Default)]
-struct SwarmState(Arc<RwLock<AppState>>, Arc<Mutex<SharedGear>>);
+struct SwarmState(
+    Arc<RwLock<AppState>>,
+    Arc<Mutex<SharedGear>>,
+    Arc<Mutex<OnlineSnapshot>>,
+);
+
+#[derive(Default)]
+struct OnlineSnapshot {
+    bots: Vec<String>,
+    refresh_at: Option<Instant>,
+}
+
+fn bot_phase(name: &str, period: Duration) -> Duration {
+    let period_ms = period.as_millis().min(u128::from(u64::MAX)) as u64;
+    if period_ms == 0 {
+        return Duration::ZERO;
+    }
+    let id = name
+        .strip_prefix("rsw")
+        .and_then(|suffix| suffix.parse::<u64>().ok())
+        .map(|id| id.saturating_sub(1))
+        .unwrap_or_else(|| {
+            name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+        });
+    Duration::from_millis(id.wrapping_mul(618_033_989) % period_ms)
+}
 
 pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
     let mut swarm_task: Option<JoinHandle<()>> = None;
@@ -91,7 +149,11 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                         .add_plugins(plugin)
                         .set_handler(bot_handler)
                         .set_swarm_handler(swarm_handler)
-                        .set_swarm_state(SwarmState(Arc::clone(&app_ref), Arc::clone(&gear)));
+                        .set_swarm_state(SwarmState(
+                            Arc::clone(&app_ref),
+                            Arc::clone(&gear),
+                            Arc::new(Mutex::new(OnlineSnapshot::default())),
+                        ));
                     for index in 0..count {
                         let name = format!("rsw{:02}", index + 1);
                         gear.lock()
@@ -103,6 +165,7 @@ pub async fn run(app: Arc<RwLock<AppState>>, mut rx: mpsc::Receiver<Command>) {
                                 app: Arc::clone(&app_ref),
                                 brain: Arc::new(Mutex::new(Brain::default())),
                                 gear: Arc::clone(&gear),
+                                runtime: Arc::new(Mutex::new(BotTickCache::default())),
                             },
                         );
                     }
@@ -265,41 +328,129 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
             app.log(format!("{name} подключился."), LogKind::System);
         }
         Event::Tick => {
-            let (target, swarm_mode, mode, cps) = {
-                let app = state.app.read().await;
-                (app.target.clone(), app.swarm_mode, app.mode, app.cps)
+            let now = Instant::now();
+            let refresh_config = {
+                let runtime = state
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                runtime.config.is_none()
+                    || runtime.last_config_refresh.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= CONFIG_REFRESH_INTERVAL
+                    })
             };
-            let position = bot
-                .position()
-                .ok()
-                .map(|position| [position.x, position.y, position.z]);
-            let inventory_position = bot.position().unwrap_or(Vec3::ZERO);
+            if refresh_config {
+                let config = {
+                    let app = state.app.read().await;
+                    BotConfig {
+                        target: app.target.clone(),
+                        swarm_mode: app.swarm_mode,
+                        combat_mode: app.mode,
+                        cps: app.cps,
+                    }
+                };
+                let mut runtime = state
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                runtime.config = Some(config);
+                runtime.last_config_refresh = Some(now);
+            }
+            let config = state
+                .runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .config
+                .as_ref()
+                .expect("bot config is initialized on its first tick")
+                .clone();
+
+            let bot_position = bot.position().ok();
+            let position = bot_position.map(|position| [position.x, position.y, position.z]);
+            let inventory_position = bot_position.unwrap_or(Vec3::ZERO);
             let health = bot
                 .component::<Health>()
                 .map(|health| health.0)
                 .unwrap_or(20.0);
-            let players = bot.nearby_players().unwrap_or_default();
-            let mut target_entity = None;
-            let visible_players = players
-                .iter()
-                .filter_map(|player| {
-                    let profile = player.get_component::<GameProfileComponent>()?;
-                    if target.as_deref() == Some(profile.name.as_str()) && profile.name != name {
-                        target_entity = Some(player);
-                    }
-                    Some(profile.name.clone())
-                })
-                .collect();
-            let inventory = bot.component::<Inventory>().ok().map(|inventory| {
-                let (slots, selected) = {
-                    (
-                        inventory.inventory_menu.slots().to_vec(),
+
+            let scan_players = {
+                let runtime = state
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                runtime.last_player_scan.is_none_or(|last| {
+                    now.saturating_duration_since(last) >= PLAYER_SCAN_INTERVAL
+                }) || runtime.scanned_target.as_ref() != Some(&config.target)
+            };
+            if scan_players {
+                let players = bot.nearby_players().unwrap_or_default();
+                let mut target_entity = None;
+                let mut visible_players = players
+                    .iter()
+                    .filter_map(|player| {
+                        let profile = player.get_component::<GameProfileComponent>()?;
+                        if config.target.as_deref() == Some(profile.name.as_str())
+                            && profile.name != name
+                        {
+                            target_entity = Some(player.id());
+                        }
+                        Some(profile.name.clone())
+                    })
+                    .collect::<Vec<_>>();
+                visible_players.sort_unstable_by_key(|player| player.to_ascii_lowercase());
+                visible_players.dedup();
+                let mut runtime = state
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                runtime.last_player_scan = Some(now);
+                runtime.scanned_target = Some(config.target.clone());
+                runtime.target_entity = target_entity;
+                if runtime.visible_players != visible_players {
+                    runtime.visible_players = visible_players;
+                    runtime.visible_players_dirty = true;
+                }
+            }
+
+            let sync_inventory = {
+                let mut runtime = state
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if runtime.observed_swarm_mode != Some(config.swarm_mode) {
+                    runtime.observed_swarm_mode = Some(config.swarm_mode);
+                    runtime.next_inventory_sync = if config.swarm_mode == SwarmMode::SearchGear {
+                        Some(now + bot_phase(&name, INVENTORY_SYNC_INTERVAL))
+                    } else {
+                        None
+                    };
+                }
+                if config.swarm_mode == SwarmMode::SearchGear
+                    && runtime
+                        .next_inventory_sync
+                        .is_some_and(|deadline| now >= deadline)
+                {
+                    runtime.next_inventory_sync = Some(now + INVENTORY_SYNC_INTERVAL);
+                    true
+                } else {
+                    false
+                }
+            };
+
+            let inventory = if sync_inventory && health > 0.0 {
+                bot.component::<Inventory>().ok().map(|inventory| {
+                    let slots = inventory.inventory_menu.slots().to_vec();
+                    BotInventory::new(
+                        name.clone(),
+                        slots,
                         inventory.selected_hotbar_slot,
+                        inventory_position,
                     )
-                };
-                BotInventory::new(name.clone(), slots, selected, inventory_position)
-            });
-            let gear = {
+                })
+            } else {
+                None
+            };
+            let gear = if config.swarm_mode == SwarmMode::SearchGear {
                 let mut shared = state
                     .gear
                     .lock()
@@ -307,17 +458,25 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
                 if let Some(inventory) = inventory {
                     shared.update_inventory(inventory);
                 }
-                shared.context(&name)
+                shared.context(&name, config.combat_mode)
+            } else {
+                crate::gear::GearContext::default()
             };
+            let target_entity = state
+                .runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .target_entity
+                .map(|entity| bot.entity_ref_for(entity));
             let action = {
-                let mut brain = state.brain.lock().unwrap_or_else(|p| p.into_inner());
+                let mut brain = state.brain.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 if health > 0.0 {
                     brain.tick(
                         &bot,
-                        target_entity,
-                        swarm_mode,
-                        mode,
-                        cps,
+                        target_entity.as_ref(),
+                        config.swarm_mode,
+                        config.combat_mode,
+                        config.cps,
                         gear,
                         &state.gear,
                     )
@@ -326,18 +485,52 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
                     BotAction::Waiting
                 }
             };
-            let mut app = state.app.write().await;
-            if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
-                row.status = if health > 0.0 {
-                    BotStatus::Online
-                } else {
-                    BotStatus::Dead
-                };
-                row.hp = health;
-                row.coords = position;
-                row.action = action;
+
+            let (publish_status, visible_players) = {
+                let runtime = state
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                (
+                    runtime.last_status_publish.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= STATUS_PUBLISH_INTERVAL
+                    }),
+                    runtime
+                        .visible_players_dirty
+                        .then(|| runtime.visible_players.clone()),
+                )
+            };
+            if publish_status || visible_players.is_some() {
+                if let Ok(mut app) = state.app.try_write() {
+                    if publish_status {
+                        if let Some(row) = app.bots.iter_mut().find(|row| row.name == name) {
+                            row.status = if health > 0.0 {
+                                BotStatus::Online
+                            } else {
+                                BotStatus::Dead
+                            };
+                            row.hp = health;
+                            row.coords = position;
+                            row.action = action;
+                        }
+                    }
+                    if let Some(visible_players) = visible_players.as_ref() {
+                        app.update_visible_players(name.clone(), visible_players.clone());
+                    }
+                    let mut runtime = state
+                        .runtime
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if publish_status {
+                        runtime.last_status_publish = Some(now);
+                    }
+                    if visible_players.as_ref().is_some_and(|visible_players| {
+                        runtime.visible_players.as_slice() == visible_players.as_slice()
+                    }) {
+                        runtime.visible_players_dirty = false;
+                    }
+                }
             }
-            app.update_visible_players(name.clone(), visible_players);
         }
         Event::Packet(packet) => {
             if let ClientboundGamePacket::SetEquipment(packet) = packet.as_ref() {
@@ -387,7 +580,7 @@ async fn bot_handler(bot: Client, event: Event, state: BotState) -> eyre::Result
 async fn swarm_handler(
     swarm: Swarm,
     event: SwarmEvent,
-    SwarmState(app, gear): SwarmState,
+    SwarmState(app, gear, online_snapshot): SwarmState,
 ) -> eyre::Result<()> {
     match event {
         SwarmEvent::Chat(chat) => app
@@ -408,24 +601,44 @@ async fn swarm_handler(
             state.log(format!("{name} отключился."), LogKind::Error);
         }
         SwarmEvent::Tick => {
-            let (swarm_mode, combat_mode, online) = {
+            let (swarm_mode, combat_mode) = {
                 let state = app.read().await;
-                (
-                    state.swarm_mode,
-                    state.mode,
-                    state
-                        .bots
-                        .iter()
-                        .filter(|bot| bot.status == BotStatus::Online)
-                        .map(|bot| bot.name.clone())
-                        .collect::<Vec<_>>(),
-                )
+                (state.swarm_mode, state.mode)
             };
             if swarm_mode == SwarmMode::SearchGear {
-                let events = gear
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .tick(&online, combat_mode, Instant::now());
+                let now = Instant::now();
+                let refresh_online = {
+                    let snapshot = online_snapshot
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    snapshot
+                        .refresh_at
+                        .is_none_or(|deadline| now >= deadline)
+                };
+                if refresh_online {
+                    let online = {
+                        let state = app.read().await;
+                        state
+                            .bots
+                            .iter()
+                            .filter(|bot| bot.status == BotStatus::Online)
+                            .map(|bot| bot.name.clone())
+                            .collect::<Vec<_>>()
+                    };
+                    let mut snapshot = online_snapshot
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    snapshot.bots = online;
+                    snapshot.refresh_at = Some(Instant::now() + ONLINE_SNAPSHOT_INTERVAL);
+                }
+                let events = {
+                    let snapshot = online_snapshot
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    gear.lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .tick(&snapshot.bots, combat_mode, now)
+                };
                 if !events.is_empty() {
                     let mut state = app.write().await;
                     for event in events {

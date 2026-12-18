@@ -23,8 +23,10 @@ Only use this tool against servers you own or are explicitly authorized to test.
 - Choose one of three swarm modes: **атака** targets a selected player, **ожидание** stops movement and combat actions, and **поиск снаряжения** searches for equipment while the bots explore loaded chunks.
 - In equipment-search mode, bots loot equipment from dropped items, item and glow item frames, armor stands, and nearby containers. They share claims, collect useful upgrades, and transfer equipment between bots to improve the whole squad. A min-cost-flow assignment chooses the best owner for each weapon and armor slot. During a trade, bots attack nearby human players threatening the dropped item, while ignoring other swarm bots.
 - Choose cooldown-based 1.9+ combat or configure 6–16 CPS for the 1.8 click test mode.
-- Bots refresh stale routes to moving targets, retry when stuck, and look for a position within melee reach with a clear line of sight without breaking blocks.
+- Bots refresh stale routes to moving targets, retry when stuck, and look for a position within melee reach with a clear line of sight without breaking blocks. Route searches are staggered across bots, line-of-sight checks are cached briefly, and bots prefer different approach sectors instead of crowding the same block.
+- In equipment-search mode, loot is ranked by how much it improves the squad's weakest equipped slot; items that are not upgrades are skipped. The assignment planner prunes gear that cannot affect the best squad-wide matching, keeping full-inventory swarms manageable.
 - Drop gear close enough for normal Minecraft pickup. Bots equip upgrades from their player inventory automatically, even with no target: armor is ranked by protection stats and melee gear by damage (1.8) or estimated cooldown-adjusted damage (1.9+). Replaced gear stays in the inventory.
+- Per-bot player visibility is refreshed every 150 ms, inventory snapshots every 500 ms, and dashboard telemetry every 100 ms. Inventory work is spread across bots to avoid synchronized CPU spikes; the interface keeps rendering smoothly while reading state snapshots at 10 Hz.
 - Use the quick actions to jump or toggle crouching for all bots.
 - Filter the event stream, then send chat from a selected bot or from all connected bots.
 
@@ -32,7 +34,7 @@ The CI workflow checks and tests Windows and Ubuntu builds and stages release bi
 
 ## Releases
 
-See [CHANGELOG.md](CHANGELOG.md) for release history. Add upcoming changes under **Unreleased** using the Added, Changed, Fixed, or Removed headings. To publish a release, move those notes under a new `## [x.y.z]` heading, update `version.json` to the same version, and merge the change to `main`. CI builds the platform binaries and publishes a GitHub release with those changelog notes, download links, and a `SHA256SUMS` file.
+See [CHANGELOG.md](CHANGELOG.md) for release history. Add upcoming changes under **Unreleased** using the Added, Changed, Fixed, or Removed headings. To publish a release, move those notes under a new `## [x.y.z]` heading, update the package version in `Cargo.toml` and `version.json` to match, and merge the change to `main`. CI builds the platform binaries and publishes a GitHub release with those changelog notes, download links, and a `SHA256SUMS` file.
 
 ## Contributing
 

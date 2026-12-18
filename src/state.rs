@@ -318,6 +318,13 @@ impl AppState {
         names.retain(|name| !swarm_names.contains(name));
         names.sort_unstable_by_key(|name| name.to_ascii_lowercase());
         names.dedup();
+        if self
+            .visible_players_by_bot
+            .get(&bot_name)
+            .is_some_and(|visible| visible == &names)
+        {
+            return;
+        }
         self.visible_players_by_bot.insert(bot_name, names);
         self.rebuild_player_list();
     }
@@ -332,8 +339,11 @@ impl AppState {
         for visible in self.visible_players_by_bot.values() {
             names.extend(visible.iter().cloned());
         }
-        self.players = names.into_iter().collect();
-        self.repaint.request();
+        let players = names.into_iter().collect::<Vec<_>>();
+        if self.players != players {
+            self.players = players;
+            self.repaint.request();
+        }
     }
 }
 

@@ -16,14 +16,17 @@ use azalea::{
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 pub const PLAYER_INVENTORY_SLOTS: usize = 46;
 const PLAN_INTERVAL: Duration = Duration::from_millis(900);
+const PLAN_DEBOUNCE: Duration = Duration::from_millis(250);
 const TRADE_INTERVAL: Duration = Duration::from_millis(650);
 const TRADE_TIMEOUT: Duration = Duration::from_secs(20);
 const CLAIM_TTL: Duration = Duration::from_secs(4);
+const CLEANUP_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The five equipment positions which can be optimized for a player bot.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -270,9 +273,13 @@ pub struct GearContext {
     pub active_trade: Option<ActiveTrade>,
     pub trade_pending: bool,
     pub goals: Vec<EquipmentGoal>,
+    /// Lowest currently equipped score in the squad for each equipment slot.
+    /// Loot that cannot improve one of these scores is ignored.
+    pub squad_scores: [f64; 5],
+    pub known_bots: Arc<HashSet<String>>,
     /// Armor-stand equipment is not exposed as metadata by Azalea. The bot
     /// handler fills this map from `ClientboundSetEquipment` packets.
-    pub armor_stands: HashMap<String, HashMap<GearSlot, ItemStack>>,
+    pub armor_stands: Arc<HashMap<String, HashMap<GearSlot, ItemStack>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -289,11 +296,15 @@ pub struct SharedGear {
     pub plan: SquadPlan,
     pub active_trade: Option<ActiveTrade>,
     pub trade_pending: bool,
-    pub armor_stands: HashMap<String, HashMap<GearSlot, ItemStack>>,
+    pub armor_stands: Arc<HashMap<String, HashMap<GearSlot, ItemStack>>>,
     claims: HashMap<String, Claim>,
-    known_bots: HashSet<String>,
+    known_bots: Arc<HashSet<String>>,
     next_plan: Option<Instant>,
     next_trade: Option<Instant>,
+    next_cleanup: Option<Instant>,
+    score_mode: Option<CombatMode>,
+    squad_scores: [f64; 5],
+    paused: bool,
 }
 
 impl SharedGear {
@@ -303,7 +314,7 @@ impl SharedGear {
 
     /// Remember configured profiles even before their first inventory tick.
     pub fn register_bot(&mut self, name: &str) {
-        self.known_bots.insert(name.to_owned());
+        Arc::make_mut(&mut self.known_bots).insert(name.to_owned());
     }
 
     pub fn known_bot_names(&self) -> HashSet<String> {
@@ -321,23 +332,30 @@ impl SharedGear {
         });
         self.inventories.insert(inventory.name.clone(), inventory);
         if changed {
-            self.next_plan = Some(Instant::now());
+            self.next_plan = Some(Instant::now() + PLAN_DEBOUNCE);
+            if let Some(mode) = self.score_mode {
+                self.recompute_squad_scores(mode);
+            }
         }
     }
 
     /// Leave gear-search mode without forgetting inventories or armor-stand
     /// packets. They will be reused when the mode is selected again.
     pub fn pause(&mut self) {
+        if self.paused {
+            return;
+        }
         self.plan = SquadPlan::default();
         self.active_trade = None;
         self.trade_pending = false;
         self.claims.clear();
         self.next_plan = None;
         self.next_trade = None;
+        self.paused = true;
     }
 
     pub fn remove_bot(&mut self, name: &str) {
-        self.inventories.remove(name);
+        let removed = self.inventories.remove(name).is_some();
         self.claims.retain(|_, claim| claim.owner != name);
         if self
             .active_trade
@@ -348,6 +366,11 @@ impl SharedGear {
             self.trade_pending = true;
             self.next_plan = Some(Instant::now());
         }
+        if removed {
+            if let Some(mode) = self.score_mode {
+                self.recompute_squad_scores(mode);
+            }
+        }
     }
 
     pub fn update_armor_stand(
@@ -355,16 +378,21 @@ impl SharedGear {
         key: String,
         updates: impl IntoIterator<Item = (GearSlot, ItemStack)>,
     ) {
-        let entry = self.armor_stands.entry(key.clone()).or_default();
-        for (slot, stack) in updates {
-            if stack.is_empty() {
-                entry.remove(&slot);
-            } else {
-                entry.insert(slot, stack);
+        let is_empty = {
+            let entry = Arc::make_mut(&mut self.armor_stands)
+                .entry(key.clone())
+                .or_default();
+            for (slot, stack) in updates {
+                if stack.is_empty() {
+                    entry.remove(&slot);
+                } else {
+                    entry.insert(slot, stack);
+                }
             }
-        }
-        if entry.is_empty() {
-            self.armor_stands.remove(&key);
+            entry.is_empty()
+        };
+        if is_empty {
+            Arc::make_mut(&mut self.armor_stands).remove(&key);
         }
     }
 
@@ -386,13 +414,38 @@ impl SharedGear {
         true
     }
 
-    pub fn context(&self, bot_name: &str) -> GearContext {
+    pub fn context(&mut self, bot_name: &str, combat_mode: CombatMode) -> GearContext {
+        if self.score_mode != Some(combat_mode) {
+            self.recompute_squad_scores(combat_mode);
+        }
         GearContext {
             active_trade: self.active_trade.clone(),
             trade_pending: self.trade_pending || self.active_trade.is_some(),
             goals: self.plan.goals.get(bot_name).cloned().unwrap_or_default(),
-            armor_stands: self.armor_stands.clone(),
+            squad_scores: self.squad_scores,
+            known_bots: Arc::clone(&self.known_bots),
+            armor_stands: Arc::clone(&self.armor_stands),
         }
+    }
+
+    fn recompute_squad_scores(&mut self, combat_mode: CombatMode) {
+        let mut scores = [f64::INFINITY; 5];
+        let mut has_inventory = false;
+        for inventory in self.inventories.values() {
+            has_inventory = true;
+            for slot in GearSlot::ALL {
+                let equipped = inventory
+                    .stack(slot.menu_slot(inventory.selected_hotbar_slot))
+                    .map_or(0.0, |stack| score_for_slot(stack, slot, combat_mode));
+                scores[slot.index()] = scores[slot.index()].min(equipped);
+            }
+        }
+        self.squad_scores = if has_inventory {
+            scores.map(|score| if score.is_finite() { score } else { 0.0 })
+        } else {
+            [0.0; 5]
+        };
+        self.score_mode = Some(combat_mode);
     }
 
     pub fn mark_drop_sent(&mut self, donor: &str, receiver: &str, source_slot: usize) {
@@ -415,9 +468,17 @@ impl SharedGear {
         now: Instant,
     ) -> Vec<String> {
         let mut events = Vec::new();
-        self.inventories
-            .retain(|name, _| online.iter().any(|online_name| online_name == name));
-        self.claims.retain(|_, claim| claim.expires > now);
+        self.paused = false;
+        if self.next_cleanup.is_none_or(|deadline| now >= deadline) {
+            let online = online.iter().cloned().collect::<HashSet<_>>();
+            self.inventories
+                .retain(|name, _| online.contains(name));
+            self.claims.retain(|_, claim| claim.expires > now);
+            self.next_cleanup = Some(now + CLEANUP_INTERVAL);
+            if let Some(mode) = self.score_mode {
+                self.recompute_squad_scores(mode);
+            }
+        }
 
         if let Some(active) = self.active_trade.clone() {
             let donor = self.inventories.get(&active.transfer.donor);
@@ -606,6 +667,57 @@ pub fn plan_squad(inventories: &[BotInventory], combat_mode: CombatMode) -> Squa
                 current_item,
             });
         }
+    }
+
+    // At most one item per bot can be assigned to a given equipment slot, so
+    // an item below the top `bot_count` for every slot can never be part of an
+    // optimal assignment. Keep currently equipped items as well: they preserve
+    // local ownership when scores tie. This bounds the flow graph even when
+    // every bot fills all 41 inventory slots with gear.
+    let mut relevant = slots
+        .iter()
+        .filter_map(|slot| slot.current_item)
+        .collect::<HashSet<_>>();
+    // Preserve unusual modded items that score in more than one slot; those
+    // can participate in cross-slot trade-offs the per-slot top-N bound does
+    // not cover.
+    relevant.extend(items.iter().enumerate().filter_map(|(index, item)| {
+        (item.scores.iter().filter(|score| **score > 0.0).take(2).count() > 1)
+            .then_some(index)
+    }));
+    for kind in GearSlot::ALL {
+        let mut candidates = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| (item.scores[kind.index()] > 0.0).then_some(index))
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by(|left, right| {
+            items[*right].scores[kind.index()]
+                .total_cmp(&items[*left].scores[kind.index()])
+                .then_with(|| items[*left].bot.cmp(&items[*right].bot))
+                .then_with(|| items[*left].slot.cmp(&items[*right].slot))
+        });
+        relevant.extend(candidates.into_iter().take(inventories.len()));
+    }
+
+    if relevant.len() < items.len() {
+        let old_items = items;
+        let mut remap = vec![None; old_items.len()];
+        let mut pruned_items = Vec::with_capacity(relevant.len());
+        for (old_index, item) in old_items.into_iter().enumerate() {
+            if relevant.contains(&old_index) {
+                remap[old_index] = Some(pruned_items.len());
+                pruned_items.push(item);
+            }
+        }
+        item_indices.retain(|_, old_index| remap[*old_index].is_some());
+        for old_index in item_indices.values_mut() {
+            *old_index = remap[*old_index].expect("retained item must have a new index");
+        }
+        for slot in &mut slots {
+            slot.current_item = slot.current_item.and_then(|old_index| remap[old_index]);
+        }
+        items = pruned_items;
     }
 
     let max_score = items
@@ -913,6 +1025,41 @@ mod tests {
             transfer.stack.kind() == ItemKind::DiamondSword
                 || transfer.stack.kind() == ItemKind::DiamondHelmet
         }));
+    }
+
+    #[test]
+    fn squad_context_scores_the_weakest_equipped_item_per_slot() {
+        let bots = vec![
+            inventory("rsw01", &[(36, ItemKind::DiamondSword)]),
+            inventory("rsw02", &[(36, ItemKind::WoodenSword)]),
+        ];
+        let expected = weapon_score(
+            &ItemStack::new(ItemKind::WoodenSword, 1),
+            CombatMode::Cooldown,
+        );
+        let mut shared = SharedGear::default();
+        for bot in bots {
+            shared.update_inventory(bot);
+        }
+        let context = shared.context("rsw01", CombatMode::Cooldown);
+        assert_eq!(context.squad_scores[GearSlot::Mainhand.index()], expected);
+        assert!(context.known_bots.is_empty());
+    }
+
+    #[test]
+    fn planner_scales_to_fifty_bots_with_full_inventories() {
+        let bots = (0..50)
+            .map(|index| {
+                let mut slots = vec![ItemStack::Empty; PLAYER_INVENTORY_SLOTS];
+                for stack in slots.iter_mut().take(45).skip(5) {
+                    *stack = ItemStack::new(ItemKind::DiamondSword, 1);
+                }
+                BotInventory::new(format!("rsw{:02}", index + 1), slots, 0, Vec3::ZERO)
+            })
+            .collect::<Vec<_>>();
+        let plan = plan_squad(&bots, CombatMode::Cooldown);
+        assert_eq!(plan.goals.len(), bots.len());
+        assert!(plan.transfers.is_empty());
     }
 
     #[test]
