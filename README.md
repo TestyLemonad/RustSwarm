@@ -29,3 +29,11 @@ Only use this tool against servers you own or are explicitly authorized to test.
 - Filter the event stream, then send chat from a selected bot or from all connected bots.
 
 The CI workflow checks and tests Windows and Ubuntu builds and stages release binaries for Windows, Linux, and macOS. The executable remains named `rustswarm` (or `rustswarm.exe` on Windows).
+
+## Releases
+
+See [CHANGELOG.md](CHANGELOG.md) for release history. Add upcoming changes under **Unreleased** using the Added, Changed, Fixed, or Removed headings. To publish a release, move those notes under a new `## [x.y.z]` heading, update `version.json` to the same version, and merge the change to `main`. CI builds the platform binaries and publishes a GitHub release with those changelog notes, download links, and a `SHA256SUMS` file.
+
+## Contributing
+
+Repository-specific development and agent instructions are in [AGENTS.md](AGENTS.md). Keep this README and the [changelog](CHANGELOG.md) current with every change, and submit work through a pull request.
