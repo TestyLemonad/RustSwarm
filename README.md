@@ -26,7 +26,7 @@ Only use this tool against servers you own or are explicitly authorized to test.
 - Bots refresh stale routes to moving targets, retry when stuck, and look for a position within melee reach with a clear line of sight without breaking blocks. Route searches are staggered across bots, line-of-sight checks are cached briefly, and bots prefer different approach sectors instead of crowding the same block.
 - In equipment-search mode, loot is ranked by how much it improves the squad's weakest equipped slot; items that are not upgrades are skipped. The assignment planner prunes gear that cannot affect the best squad-wide matching, keeping full-inventory swarms manageable.
 - Drop gear close enough for normal Minecraft pickup. Bots equip upgrades from their player inventory automatically, even with no target: armor is ranked by protection stats and melee gear by damage (1.8) or estimated cooldown-adjusted damage (1.9+). Replaced gear stays in the inventory.
-- Per-bot player visibility is refreshed every 150 ms, inventory snapshots every 500 ms, and dashboard telemetry every 100 ms. Inventory work is spread across bots to avoid synchronized CPU spikes; the interface keeps rendering smoothly while reading state snapshots at 10 Hz.
+- Per-bot player visibility is refreshed every 150 ms, inventory snapshots every 500 ms, and dashboard telemetry every 100 ms. Inventory synchronization and equipment updates are spread across bots to avoid synchronized CPU spikes; the interface keeps rendering smoothly while reading state snapshots at 10 Hz.
 - Use the quick actions to jump or toggle crouching for all bots.
 - Filter the event stream, then send chat from a selected bot or from all connected bots.
 

@@ -34,7 +34,7 @@ const PICKUP_DISTANCE: f64 = 1.0;
 const TRADE_THREAT_RADIUS: f64 = 3.0;
 const TRADE_DROP_SEARCH_RADIUS: f64 = 6.0;
 const TRADE_ATTACK_INTERVAL: Duration = Duration::from_millis(350);
-const TRADE_SCAN_INTERVAL: Duration = Duration::from_millis(125);
+const TRADE_SCAN_INTERVAL: Duration = Duration::from_millis(200);
 const REPLAN_INTERVAL: Duration = Duration::from_millis(650);
 const PATH_REQUEST_STAGGER: Duration = Duration::from_millis(250);
 const ATTACK_SIGHT_INTERVAL: Duration = Duration::from_millis(100);
@@ -302,7 +302,11 @@ impl Brain {
         cps: u8,
     ) -> BotAction {
         let now = Instant::now();
-        let gear_changed = if self.next_equip.is_none_or(|deadline| now >= deadline) {
+        if self.next_equip.is_none() {
+            let name = bot.username();
+            self.next_equip = Some(now + bot_phase(&name, EQUIP_INTERVAL));
+        }
+        let gear_changed = if self.next_equip.is_some_and(|deadline| now >= deadline) {
             self.next_equip = Some(now + EQUIP_INTERVAL);
             equip(bot, mode)
         } else {
@@ -504,9 +508,16 @@ impl Brain {
         }
 
         if !gear.goals.is_empty() {
-            self.stop_loot(bot);
-            if self.equip_goals(bot, &gear.goals) {
-                return BotAction::Interacting;
+            let now = Instant::now();
+            if self.next_equip.is_none() {
+                self.next_equip = Some(now + bot_phase(&name, EQUIP_INTERVAL));
+            }
+            if self.next_equip.is_some_and(|deadline| now >= deadline) {
+                self.next_equip = Some(now + EQUIP_INTERVAL);
+                if self.equip_goals(bot, &gear.goals) {
+                    self.stop_loot(bot);
+                    return BotAction::Interacting;
+                }
             }
         }
 

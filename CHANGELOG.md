@@ -13,9 +13,9 @@ Notable changes to RustSwarm are recorded here. Release notes follow the
 
 ### Changed
 
-- Staggered bot inventory synchronization and path requests, throttled player
-  scans and dashboard telemetry, and reused shared equipment snapshots to keep
-  larger swarms responsive.
+- Staggered bot inventory synchronization, equipment updates, and path
+  requests; throttled player scans and dashboard telemetry; and reused shared
+  equipment snapshots to keep larger swarms responsive.
 - Cache short-lived line-of-sight and trade scans, reduce unnecessary approach
   raycasts, and spread attacking bots around different sides of a target.
 - Rank gear by its improvement to the squad's weakest equipped slot, skipping
