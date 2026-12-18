@@ -5,7 +5,9 @@ Notable changes to RustSwarm are recorded here. Release notes follow the
 
 ## [Unreleased]
 
-<!-- Add upcoming changes under Added, Changed, Fixed, or Removed. -->
+### Added
+
+- Repository guidance in `AGENTS.md` for keeping documentation current, validating changes, and submitting work through a pull request.
 
 ## [0.4.0] - 2026-12-18
 
