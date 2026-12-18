@@ -100,20 +100,59 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Read version and create tag
+      - name: Read version and prepare release notes
         id: version
         shell: bash
         run: |
-          VERSION=$(jq -r . version.json)
+          set -euo pipefail
+          VERSION=$(jq -er 'select(type == "string")' version.json)
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version.json must contain a semantic version (x.y.z); got: $VERSION" >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          # Use the matching Keep a Changelog section as the source of truth for the release.
+          awk -v version="$VERSION" '
+            index($0, "## [" version "]") == 1 && ($0 == "## [" version "]" || index($0, "## [" version "] - ") == 1) { found=1; next }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "CHANGELOG.md has no notes for version $VERSION" >&2
+            exit 1
+          fi
+
+          cat >> release-notes.md <<EOF
+
+### Downloads
+
+| Platform | File |
+| --- | --- |
+| Windows (x86_64) | [rustswarm-windows-x86_64.exe](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-windows-x86_64.exe) |
+| Linux (x86_64) | [rustswarm-linux-x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-linux-x86_64) |
+| macOS (Intel) | [rustswarm-macos-x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-macos-x86_64) |
+| macOS (Apple silicon) | [rustswarm-macos-aarch64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-macos-aarch64) |
+
+SHA-256 checksums for all binaries are included in `SHA256SUMS`.
+EOF
+
           git tag "v$VERSION"
           git push origin "v$VERSION"
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum rustswarm-* > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: RustSwarm v${{ steps.version.outputs.version }}
+          body_path: release-notes.md
           files: release-assets/*
