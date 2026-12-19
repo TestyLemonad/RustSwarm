@@ -1,22 +1,22 @@
-# Agent instructions
+# Инструкции для агента
 
-## Project overview
+## Обзор проекта
 
-RustSwarm is a native desktop dashboard for authorized Minecraft test environments. Keep changes consistent with the existing Rust codebase and workflows, and do not weaken the project's authorization and safety guidance.
+RustSwarm — нативная настольная панель управления для тестовых сред Minecraft, которыми вы владеете или на тестирование которых получили явное разрешение. Сохраняйте совместимость с существующей кодовой базой Rust и рабочими процессами; не ослабляйте требования к разрешённому использованию и безопасности.
 
-## Documentation is part of every change
+## Документация — часть каждого изменения
 
-- For **every change**, review and update both `README.md` and `CHANGELOG.md` before finishing. Keep the README accurate for users (features, behavior, configuration, build/run steps, and release instructions). Add a concise entry under `## [Unreleased]` in the appropriate Keep a Changelog category (`Added`, `Changed`, `Fixed`, `Removed`, or `Security`).
-- Do not skip either file because a change appears small or internal. If a document genuinely needs no textual change, still review it and make sure its existing content remains accurate; do not add empty or misleading changelog entries.
-- For a release, move the relevant entries from `[Unreleased]` into a versioned section in `CHANGELOG.md`, update `version.json` to the same version, and ensure release notes describe the changes users will see.
+- При **каждом изменении** проверяйте и обновляйте `README.md` и `CHANGELOG.md` перед завершением. README должен точно описывать возможности, поведение, настройки, сборку, запуск и выпуск релизов. Добавляйте краткую запись в `## [Unreleased]` подходящей категории (`Added`, `Changed`, `Fixed`, `Removed` или `Security`).
+- Не пропускайте ни один из этих файлов, даже если изменение кажется небольшим или внутренним. Если текст документа действительно менять не нужно, всё равно проверьте его точность; не добавляйте пустые или вводящие в заблуждение записи в журнал изменений.
+- При выпуске перенесите соответствующие записи из `[Unreleased]` в версионированный раздел, обновите `version.json` до той же версии и убедитесь, что заметки описывают видимые пользователям изменения.
 
-## Validation
+## Проверки
 
-- Run `git diff --check` before completing work.
-- Run the relevant Rust checks/tests for code changes when the environment permits. Report checks that could not be run.
-- Review the final diff and confirm both required documentation files are current.
+- Перед завершением запустите `git diff --check`.
+- Для изменений кода, если среда позволяет, выполните подходящие проверки и тесты Rust. Сообщите о проверках, которые выполнить не удалось.
+- Просмотрите итоговый diff и убедитесь, что оба обязательных файла документации актуальны.
 
-## Pull requests
+## Пул-реквесты
 
-- At the end of each task, open a pull request or update the task's existing pull request with all changes. Do not finish with unpushed work or without an open PR.
-- Work only on the current Arena branch. Push changes to that branch and use `gh` to create or update the pull request against `main`; never create or switch to another branch.
+- По завершении каждой задачи откройте пул-реквест или обновите существующий всеми изменениями. Не завершайте работу с незапушенными изменениями или без открытого PR.
+- Работайте только в текущей ветке Arena. Отправляйте изменения в эту ветку и используйте `gh` для создания или обновления пул-реквеста в `main`; не создавайте другие ветки и не переключайтесь на них.
