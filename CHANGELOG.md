@@ -9,6 +9,28 @@ Notable changes to RustSwarm are recorded here. Release notes follow the
 
 - Repository guidance in `AGENTS.md` for keeping documentation current, validating changes, and submitting work through a pull request.
 
+## [0.4.1] - 2026-12-18
+
+### Changed
+
+- Staggered bot inventory synchronization, equipment updates, and path
+  requests; throttled player scans and dashboard telemetry; and reused shared
+  equipment snapshots to keep larger swarms responsive.
+- Cache short-lived line-of-sight and trade scans, reduce unnecessary approach
+  raycasts, and spread attacking bots around different sides of a target.
+- Rank gear by its improvement to the squad's weakest equipped slot, skipping
+  loot that cannot improve the team.
+
+### Fixed
+
+- Bound the squad equipment planner's candidate set to items that can still be
+  assigned, avoiding oversized flow graphs when bots carry many spare items.
+- Avoid rebuilding the visible-player list and repainting the dashboard when
+  the observed player set has not changed.
+- Preserve interaction state for claimed loot across ticks so item-frame and
+  container retries do not restart on every game tick.
+- Fix release-workflow YAML indentation so pull-request CI jobs can be loaded.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

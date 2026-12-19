@@ -3,7 +3,10 @@ use crate::state::{
     CombatMode, LogKind, LogLine, SwarmMode,
 };
 use eframe::egui::{self, Color32, RichText};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::{mpsc, RwLock};
 
 const PRESET_VERSIONS: [&str; 9] = [
@@ -22,6 +25,7 @@ const GREEN: Color32 = Color32::from_rgb(34, 197, 94);
 const RED: Color32 = Color32::from_rgb(239, 68, 68);
 const AMBER: Color32 = Color32::from_rgb(245, 158, 11);
 const CORNER: egui::CornerRadius = egui::CornerRadius::same(8);
+const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LogFilter {
@@ -35,6 +39,7 @@ pub struct RustSwarmApp {
     tx: mpsc::Sender<Command>,
     settings: AppSettings,
     snapshot: AppState,
+    last_snapshot_update: Instant,
     target_input: String,
     chat_input: String,
     chat_bot: Option<String>,
@@ -67,6 +72,7 @@ impl RustSwarmApp {
             tx,
             settings,
             snapshot,
+            last_snapshot_update: Instant::now(),
             target_input: String::new(),
             chat_input: String::new(),
             chat_bot: None,
@@ -611,8 +617,11 @@ impl RustSwarmApp {
 
 impl eframe::App for RustSwarmApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
-        if let Ok(state) = self.state.try_read() {
-            self.snapshot = state.clone();
+        if self.last_snapshot_update.elapsed() >= SNAPSHOT_INTERVAL {
+            if let Ok(state) = self.state.try_read() {
+                self.snapshot = state.clone();
+                self.last_snapshot_update = Instant::now();
+            }
         }
 
         egui::TopBottomPanel::top("connection-controls")
@@ -654,7 +663,7 @@ impl eframe::App for RustSwarmApp {
             )
             .show(context, |ui| self.draw_center(ui));
 
-        context.request_repaint_after(Duration::from_millis(16));
+        context.request_repaint_after(Duration::from_millis(33));
     }
 }
 
