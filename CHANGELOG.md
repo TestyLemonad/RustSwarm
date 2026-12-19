@@ -1,54 +1,39 @@
-# Changelog
+# Журнал изменений
 
-Notable changes to RustSwarm are recorded here. Release notes follow the
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+Здесь перечислены значимые изменения RustSwarm. Заметки о выпусках оформляются в соответствии с форматом [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
+### Изменено
 
-- Repository guidance in `AGENTS.md` for keeping documentation current, validating changes, and submitting work through a pull request.
+- Переведена документация проекта на русский язык.
 
 ## [0.4.1] - 2026-12-18
 
-### Changed
+### Изменено
 
-- Staggered bot inventory synchronization, equipment updates, and path
-  requests; throttled player scans and dashboard telemetry; and reused shared
-  equipment snapshots to keep larger swarms responsive.
-- Cache short-lived line-of-sight and trade scans, reduce unnecessary approach
-  raycasts, and spread attacking bots around different sides of a target.
-- Rank gear by its improvement to the squad's weakest equipped slot, skipping
-  loot that cannot improve the team.
+- Распределена по времени синхронизация инвентарей ботов, обновление экипировки и запросы маршрутов; ограничена частота сканирования игроков и обновления телеметрии панели; общие снимки экипировки используются повторно для повышения отзывчивости крупных роёв.
+- Добавлено кратковременное кэширование проверок видимости и обменов, сокращены лишние проверки лучами при поиске позиции; атакующие боты подходят к цели с разных сторон.
+- Экипировка оценивается по улучшению наименее защищённого слота отряда; добыча, не улучшающая команду, пропускается.
 
-### Fixed
+### Исправлено
 
-- Bound the squad equipment planner's candidate set to items that can still be
-  assigned, avoiding oversized flow graphs when bots carry many spare items.
-- Avoid rebuilding the visible-player list and repainting the dashboard when
-  the observed player set has not changed.
-- Preserve interaction state for claimed loot across ticks so item-frame and
-  container retries do not restart on every game tick.
-- Fix release-workflow YAML indentation so pull-request CI jobs can be loaded.
+- Ограничен набор кандидатов планировщика экипировки теми предметами, которые ещё можно назначить, чтобы избежать чрезмерно больших графов потоков, когда у ботов много запасных вещей.
+- Исключено повторное построение списка видимых игроков и перерисовка панели, если наблюдаемый набор игроков не изменился.
+- Сохраняется состояние взаимодействия с занятой добычей между тактами, поэтому попытки с рамками и контейнерами не перезапускаются на каждом игровом такте.
+- Исправлены отступы YAML в рабочем процессе релизов, чтобы задания CI для пул-реквестов корректно загружались.
 
 ## [0.4.0] - 2026-12-18
 
-### Added
+### Добавлено
 
-- Native desktop dashboard for monitoring a Minecraft test swarm, including bot
-  connection status, health, coordinates, visible-player selection, and a
-  filtered chat and event stream.
-- Equipment-search mode with shared loot claims, equipment upgrades, inter-bot
-  transfers, and min-cost-flow assignment of gear to bots.
-- Combat test controls for cooldown-based 1.9+ combat and configurable 1.8 click
-  testing, plus follow/attack targeting, jump, crouch, and chat actions.
-- Saved connection and combat settings, restored when the application starts.
-- Release builds for Windows x86_64, Linux x86_64, macOS Intel, and Apple
-  silicon.
+- Нативная настольная панель мониторинга тестового роя Minecraft: состояние подключения ботов, здоровье, координаты, выбор видимых игроков, фильтруемый чат и поток событий.
+- Режим поиска экипировки с общим распределением добычи, улучшениями, обменом между ботами и назначением вещей с помощью алгоритма минимальной стоимости потока.
+- Управление боевыми тестами: бой с кулдауном (1.9+) и настраиваемый тест кликов (1.8), выбор цели для следования и атаки, прыжок, приседание и отправка сообщений.
+- Сохранение настроек подключения и боя с восстановлением при запуске приложения.
+- Сборки релизов для Windows x86_64, Linux x86_64, macOS Intel и Apple Silicon.
 
-### Changed
+### Изменено
 
-- Bot navigation refreshes stale routes to moving targets, retries when stuck,
-  and seeks melee positions with a clear line of sight without breaking blocks.
-- Bots automatically equip better armor and melee gear from their inventory,
-  even when no target is selected.
+- Боты обновляют устаревшие маршруты к движущимся целям, повторяют поиск при застревании и ищут позицию для удара с чистой линией видимости, не ломая блоки.
+- Боты автоматически надевают лучшие броню и оружие ближнего боя из своего инвентаря, даже если цель не выбрана.

@@ -379,21 +379,21 @@ pub fn validate_host_port(value: &str) -> Result<(String, u16), String> {
     let (host, port) = if let Some(rest) = value.strip_prefix('[') {
         let (host, port) = rest
             .split_once("]:")
-            .ok_or("Use host:port (bracket IPv6, e.g. [::1]:25565)")?;
-        let ip: std::net::Ipv6Addr = host.parse().map_err(|_| "Invalid IPv6 address")?;
+            .ok_or("Укажите адрес в формате узел:порт (IPv6 заключите в скобки, например [::1]:25565)")?;
+        let ip: std::net::Ipv6Addr = host.parse().map_err(|_| "Некорректный адрес IPv6")?;
         (ip.to_string(), port)
     } else {
-        let (host, port) = value.rsplit_once(':').ok_or("Address must be host:port")?;
+        let (host, port) = value.rsplit_once(':').ok_or("Адрес должен иметь формат узел:порт")?;
         if host.is_empty() || host.contains(':') {
-            return Err("IPv6 addresses must be enclosed in brackets".into());
+            return Err("Адрес IPv6 необходимо заключить в квадратные скобки".into());
         }
         (host.to_string(), port)
     };
     let port: u16 = port
         .parse()
-        .map_err(|_| "Port must be between 1 and 65535")?;
+        .map_err(|_| "Порт должен быть числом от 1 до 65535")?;
     if port == 0 {
-        return Err("Port must be between 1 and 65535".into());
+        return Err("Порт должен быть числом от 1 до 65535".into());
     }
     if host.parse::<std::net::IpAddr>().is_err()
         && (host.len() > 253
@@ -406,7 +406,7 @@ pub fn validate_host_port(value: &str) -> Result<(String, u16), String> {
                     && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             }))
     {
-        return Err("Invalid hostname".into());
+        return Err("Некорректное имя узла".into());
     }
     Ok((host.to_ascii_lowercase(), port))
 }

@@ -540,7 +540,7 @@ impl RustSwarmApp {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new(format!("UP {}s", self.snapshot.started.elapsed().as_secs()))
+                    RichText::new(format!("Работа {} с", self.snapshot.started.elapsed().as_secs()))
                         .size(10.5)
                         .color(MUTED),
                 );
@@ -740,7 +740,7 @@ fn bot_card(ui: &mut egui::Ui, bot: &BotRow) {
                     .desired_height(14.0)
                     .fill(if health > 10.0 { GREEN } else { AMBER })
                     .corner_radius(egui::CornerRadius::same(6))
-                    .text(format!("{health:.0}/20 HP")),
+                    .text(format!("{health:.0}/20 ЗД")),
             );
             ui.add_space(3.0);
             ui.label(RichText::new(bot.action.label()).size(11.0).color(INDIGO_LIGHT));

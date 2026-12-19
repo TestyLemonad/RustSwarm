@@ -1,41 +1,41 @@
 # RustSwarm
 
-RustSwarm is a native desktop dashboard for authorized Minecraft test environments. The interface is built with `eframe` + `egui`; the Azalea swarm runs on a separate Tokio thread, so network activity does not block window rendering. The dashboard includes bot health/position monitoring, visible-player selection, combat test controls, and a filtered chat/event stream.
+RustSwarm — нативная настольная панель управления для тестовых сред Minecraft, которыми вы владеете или на тестирование которых получили явное разрешение. Интерфейс создан на `eframe` и `egui`; рой на Azalea работает в отдельном потоке Tokio, поэтому сетевые операции не блокируют отрисовку окна. Панель позволяет отслеживать состояние и координаты ботов, выбирать видимых игроков, управлять боевыми тестами и просматривать отфильтрованный поток чата и событий.
 
-## Build and run
+## Сборка и запуск
 
-Requires the nightly Rust toolchain (Azalea's toolchain requirement) and the native GUI development libraries for your platform:
+Требуется ночная версия Rust (это требование Azalea), а также системные библиотеки разработки нативного графического интерфейса для вашей платформы:
 
 ```sh
 cargo check
 cargo run
 ```
 
-The connection panel's server, Minecraft version, bot count, and join delay are saved to `config.json` when **Connect Swarm** is pressed and restored on the next launch. Combat mode and CPS are saved alongside those settings.
+Сервер, версия Minecraft, количество ботов и задержка входа сохраняются в `config.json` при нажатии **Подключить рой** и восстанавливаются при следующем запуске. Режим боя и CPS сохраняются вместе с этими параметрами.
 
-Only use this tool against servers you own or are explicitly authorized to test.
+Используйте программу только на собственных серверах или серверах, тестировать которые вам явно разрешено.
 
-## Dashboard
+## Панель управления
 
-- Connect to any valid `host:port` (IPv4, hostname, or bracketed IPv6) using one of the Minecraft version presets or enter a custom version.
-- Monitor each client's connection status, health, and coordinates in the swarm panel.
-- Select a visible player to set the PvP/follow target. **Stop** clears the target without disconnecting the swarm.
-- Choose one of three swarm modes: **атака** targets a selected player, **ожидание** stops movement and combat actions, and **поиск снаряжения** searches for equipment while the bots explore loaded chunks.
-- In equipment-search mode, bots loot equipment from dropped items, item and glow item frames, armor stands, and nearby containers. They share claims, collect useful upgrades, and transfer equipment between bots to improve the whole squad. A min-cost-flow assignment chooses the best owner for each weapon and armor slot. During a trade, bots attack nearby human players threatening the dropped item, while ignoring other swarm bots.
-- Choose cooldown-based 1.9+ combat or configure 6–16 CPS for the 1.8 click test mode.
-- Bots refresh stale routes to moving targets, retry when stuck, and look for a position within melee reach with a clear line of sight without breaking blocks. Route searches are staggered across bots, line-of-sight checks are cached briefly, and bots prefer different approach sectors instead of crowding the same block.
-- In equipment-search mode, loot is ranked by how much it improves the squad's weakest equipped slot; items that are not upgrades are skipped. The assignment planner prunes gear that cannot affect the best squad-wide matching, keeping full-inventory swarms manageable.
-- Drop gear close enough for normal Minecraft pickup. Bots equip upgrades from their player inventory automatically, even with no target: armor is ranked by protection stats and melee gear by damage (1.8) or estimated cooldown-adjusted damage (1.9+). Replaced gear stays in the inventory.
-- Per-bot player visibility is refreshed every 150 ms, inventory snapshots every 500 ms, and dashboard telemetry every 100 ms. Inventory synchronization and equipment updates are spread across bots to avoid synchronized CPU spikes; the interface keeps rendering smoothly while reading state snapshots at 10 Hz.
-- Use the quick actions to jump or toggle crouching for all bots.
-- Filter the event stream, then send chat from a selected bot or from all connected bots.
+- Подключение к любому корректному адресу `узел:порт` (IPv4, имя узла или IPv6 в квадратных скобках) с выбором готовой версии Minecraft или вводом своей.
+- В панели роя отображаются состояние подключения, здоровье и координаты каждого клиента.
+- Выберите видимого игрока как цель для PvP или следования. Кнопка **Стоп** сбрасывает цель, не отключая рой.
+- Доступны три режима роя: **Атака** выбирает указанного игрока целью; **Ожидание** останавливает движение и боевые действия; **Поиск снаряжения** ищет экипировку во время исследования загруженных чанков.
+- В режиме поиска экипировки боты подбирают предметы, выброшенные на землю, из рамок для предметов и светящихся рамок, со стоек для брони и из ближайших контейнеров. Они совместно распределяют добычу, подбирают полезные улучшения и передают снаряжение друг другу, усиливая весь отряд. Назначение оружия и брони по слотам оптимизируется алгоритмом минимальной стоимости потока. Во время обмена боты атакуют находящихся рядом игроков, угрожающих выброшенному предмету, но игнорируют других ботов своего роя.
+- Выбирайте бой с кулдауном (1.9+) или настройте 6–16 CPS для режима тестирования кликов (1.8).
+- Боты обновляют устаревшие маршруты к движущимся целям, повторяют поиск пути, если застряли, и ищут позицию в пределах досягаемости удара с чистой линией видимости, не ломая блоки. Поиск маршрутов распределяется по времени между ботами, проверки видимости ненадолго кэшируются, а боты выбирают разные направления подхода, чтобы не толпиться на одном блоке.
+- При поиске экипировки добыча оценивается по тому, насколько она улучшает наименее защищённый слот отряда; неподходящие предметы пропускаются. Планировщик исключает вещи, не влияющие на оптимальное распределение, чтобы большие рои с полными инвентарями работали эффективно.
+- Бросайте предметы достаточно близко для обычного подбора в Minecraft. Боты автоматически надевают улучшения из инвентаря даже без выбранной цели: броня оценивается по защите, оружие ближнего боя — по урону (1.8) или предполагаемому урону с учётом кулдауна (1.9+). Заменённое снаряжение остаётся в инвентаре.
+- Видимость игроков обновляется для каждого бота каждые 150 мс, снимки инвентаря — каждые 500 мс, телеметрия панели — каждые 100 мс. Синхронизация инвентарей и обновления экипировки распределены по времени, чтобы избежать одновременных скачков нагрузки; интерфейс плавно отрисовывается, считывая снимки состояния с частотой 10 Гц.
+- Используйте быстрые действия, чтобы заставить всех ботов прыгнуть или переключить приседание.
+- Фильтруйте поток событий, затем отправляйте сообщения в чат от выбранного бота или от всех подключённых ботов.
 
-The CI workflow checks and tests Windows and Ubuntu builds on pull requests, then stages release binaries for Windows, Linux, and macOS after a versioned change reaches `main`. The executable remains named `rustswarm` (or `rustswarm.exe` on Windows).
+Рабочий процесс CI проверяет и тестирует сборки Windows и Ubuntu для каждого пул-реквеста, а после попадания версионированного изменения в `main` собирает релизные бинарные файлы для Windows, Linux и macOS. Исполняемый файл называется `rustswarm` (или `rustswarm.exe` в Windows).
 
-## Releases
+## Релизы
 
-See [CHANGELOG.md](CHANGELOG.md) for release history. Add upcoming changes under **Unreleased** using the Added, Changed, Fixed, or Removed headings. To publish a release, move those notes under a new `## [x.y.z]` heading, update the package version in `Cargo.toml` and `version.json` to match, and merge the change to `main`. CI builds the platform binaries and publishes a GitHub release with those changelog notes, download links, and a `SHA256SUMS` file.
+История выпусков приведена в [CHANGELOG.md](CHANGELOG.md). Добавляйте предстоящие изменения в раздел **Unreleased**, используя категории Added, Changed, Fixed или Removed. Для выпуска перенесите заметки под новый заголовок `## [x.y.z]`, обновите версию пакета в `Cargo.toml` и `version.json`, затем слейте изменение в `main`. CI соберёт бинарные файлы для платформ и опубликует релиз GitHub с заметками из журнала изменений, ссылками на загрузку и файлом `SHA256SUMS`.
 
-## Contributing
+## Участие в разработке
 
-Repository-specific development and agent instructions are in [AGENTS.md](AGENTS.md). Keep this README and the [changelog](CHANGELOG.md) current with every change, and submit work through a pull request.
+Инструкции по разработке и работе с репозиторием находятся в [AGENTS.md](AGENTS.md). Обновляйте этот README и [журнал изменений](CHANGELOG.md) вместе с каждым изменением и отправляйте работу через пул-реквест.
