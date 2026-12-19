@@ -30,7 +30,7 @@ Only use this tool against servers you own or are explicitly authorized to test.
 - Use the quick actions to jump or toggle crouching for all bots.
 - Filter the event stream, then send chat from a selected bot or from all connected bots.
 
-The CI workflow checks and tests Windows and Ubuntu builds and stages release binaries for Windows, Linux, and macOS. The executable remains named `rustswarm` (or `rustswarm.exe` on Windows).
+The CI workflow checks and tests Windows and Ubuntu builds on pull requests, then stages release binaries for Windows, Linux, and macOS after a versioned change reaches `main`. The executable remains named `rustswarm` (or `rustswarm.exe` on Windows).
 
 ## Releases
 

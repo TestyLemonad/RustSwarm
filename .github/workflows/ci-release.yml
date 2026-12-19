@@ -126,17 +126,17 @@ jobs:
 
           cat >> release-notes.md <<EOF
 
-### Downloads
+          ### Downloads
 
-| Platform | File |
-| --- | --- |
-| Windows (x86_64) | [rustswarm-windows-x86_64.exe](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-windows-x86_64.exe) |
-| Linux (x86_64) | [rustswarm-linux-x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-linux-x86_64) |
-| macOS (Intel) | [rustswarm-macos-x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-macos-x86_64) |
-| macOS (Apple silicon) | [rustswarm-macos-aarch64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-macos-aarch64) |
+          | Platform | File |
+          | --- | --- |
+          | Windows (x86_64) | [rustswarm-windows-x86_64.exe](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-windows-x86_64.exe) |
+          | Linux (x86_64) | [rustswarm-linux-x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-linux-x86_64) |
+          | macOS (Intel) | [rustswarm-macos-x86_64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-macos-x86_64) |
+          | macOS (Apple silicon) | [rustswarm-macos-aarch64](https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/rustswarm-macos-aarch64) |
 
-SHA-256 checksums for all binaries are included in `SHA256SUMS`.
-EOF
+          SHA-256 checksums for all binaries are included in `SHA256SUMS`.
+          EOF
 
           git tag "v$VERSION"
           git push origin "v$VERSION"

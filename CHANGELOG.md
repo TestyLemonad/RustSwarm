@@ -29,6 +29,7 @@ Notable changes to RustSwarm are recorded here. Release notes follow the
   the observed player set has not changed.
 - Preserve interaction state for claimed loot across ticks so item-frame and
   container retries do not restart on every game tick.
+- Fix release-workflow YAML indentation so pull-request CI jobs can be loaded.
 
 ## [0.4.0] - 2026-12-18
 
